@@ -1,904 +1,433 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta name="theme-color" content="#f7f8fb" />
-  <title>SimuScene — Code Generation for Physics-Inspired Animations</title>
-  <meta name="description" content="SimuScene: a benchmark evaluating whether LLMs can generate executable code whose rendered animations are visually aligned with physical scenario descriptions." />
-
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SimuScene: Training and Benchmarking Code Generation for Physics-Inspired Animations</title>
+  <meta name="description" content="SimuScene is a dataset and benchmark for generating Python code whose rendered animation matches a written physical scenario: 7,659 scenarios, 52 concepts, five physics domains.">
   <style>
     :root{
-      /* Academic light theme */
-      --bg:#f7f8fb;
-      --panel:rgba(17,24,39,.04);
-      --panel2:rgba(17,24,39,.06);
-      --stroke:rgba(17,24,39,.10);
-
-      --text:rgba(17,24,39,.92);
-      --muted:rgba(17,24,39,.68);
-      --muted2:rgba(17,24,39,.52);
-
-      --shadow: 0 22px 70px rgba(15,23,42,.12);
-      --shadow2: 0 14px 40px rgba(15,23,42,.10);
-
-      --r:16px;
-      --r2:18px;
-      --max:1120px;
-      --ease:cubic-bezier(.2,.8,.2,1);
-
-      /* restrained academic accents */
-      --indigo:#3b5bdb;
-      --pink:#b83280;
-      --cyan:#0ea5e9;
-      --green:#16a34a;
+      --ink:#1c1f24; --muted:#5d6570; --rule:#dfe2e6; --bg:#ffffff; --soft:#f6f7f8;
+      --accent:#1f4e79; --accent-soft:#e8eef5; --good:#2a6f4e;
+      --serif: "Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+      --sans: -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+      --mono: ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
     }
-
     *{box-sizing:border-box}
     html{scroll-behavior:smooth}
-    body{
-      margin:0;
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
-      color:var(--text);
-      background:
-        radial-gradient(1000px 600px at 50% -120px, rgba(59,91,219,.10), transparent 60%),
-        radial-gradient(900px 700px at 110% 120px, rgba(184,50,128,.08), transparent 60%),
-        radial-gradient(900px 700px at -10% 80%, rgba(14,165,233,.08), transparent 55%),
-        var(--bg);
-      overflow-x:hidden;
-    }
-    a{color:inherit;text-decoration:none}
-    button{font:inherit}
-    .container{width:min(var(--max), calc(100% - 48px)); margin:0 auto}
+    body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 var(--sans);-webkit-text-size-adjust:100%}
+    a{color:var(--accent);text-decoration:none}
+    a:hover{text-decoration:underline}
+    .wrap{max-width:1000px;margin:0 auto;padding:0 20px}
+    nav{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.94);backdrop-filter:blur(6px);border-bottom:1px solid var(--rule)}
+    nav .wrap{display:flex;align-items:center;gap:22px;height:48px;overflow-x:auto;white-space:nowrap}
+    nav .name{font-family:var(--serif);font-weight:700;font-size:18px;color:var(--ink);margin-right:auto}
+    nav a.link{color:var(--muted);font-size:14px}
+    nav a.link:hover{color:var(--accent);text-decoration:none}
 
-    /* grain (subtle on light) */
-    .grain{
-      position:fixed; inset:0; pointer-events:none; opacity:.06; mix-blend-mode:multiply; z-index:0;
-      background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='.35'/%3E%3C/svg%3E");
-    }
+    header{text-align:center;padding:56px 0 30px}
+    h1{font-family:var(--serif);font-weight:700;font-size:clamp(26px,4.2vw,40px);line-height:1.22;margin:0 auto 22px;max-width:860px;letter-spacing:-.01em}
+    h1 .proj{display:block;color:var(--accent);font-size:.62em;letter-spacing:.14em;text-transform:uppercase;font-family:var(--sans);font-weight:600;margin-bottom:12px}
+    .authors{font-size:17px;line-height:1.9;max-width:560px;margin:0 auto}
+    .authors span{display:inline-block}
+    .authors span{white-space:nowrap;margin:0 9px}
+    .buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:26px}
+    .btn{display:inline-block;padding:8px 20px;border:1px solid var(--ink);border-radius:3px;color:var(--ink);font-size:15px;font-weight:500;background:#fff}
+    .btn:hover{background:var(--ink);color:#fff;text-decoration:none}
+    .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+    .btn.primary:hover{background:#173b5c;border-color:#173b5c}
 
-    /* ambient orbs (lighter) */
-    .orb{position:absolute; filter: blur(55px); opacity:.35; border-radius:999px; z-index:0; transform:translateZ(0)}
-    .orb.o1{ width:860px; height:560px; left:50%; top:-240px; transform:translateX(-50%); background:rgba(59,91,219,.18) }
-    .orb.o2{ width:560px; height:560px; right:-200px; top:140px; background:rgba(184,50,128,.14) }
-    .orb.o3{ width:660px; height:660px; left:-260px; bottom:-280px; background:rgba(14,165,233,.14) }
+    section{padding:38px 0;border-top:1px solid var(--rule)}
+    h2{font-family:var(--serif);font-size:26px;font-weight:700;margin:0 0 16px;letter-spacing:-.005em}
+    h3{font-size:16px;font-weight:650;margin:26px 0 8px}
+    p{margin:0 0 14px}
+    .lead{max-width:820px}
+    .abstract{max-width:820px;margin:0 auto}
+    .center{text-align:center}
+    figure{margin:22px 0 6px}
+    figure img, figure video{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:3px;background:#fff}
+    figcaption{font-size:14px;color:var(--muted);margin-top:9px;line-height:1.5}
+    figcaption b{color:var(--ink)}
 
-    /* header */
-    header{
-      position:sticky; top:0; z-index:50;
-      backdrop-filter: blur(10px);
-      background: linear-gradient(to bottom, rgba(247,248,251,.82), rgba(247,248,251,.55));
-      border-bottom:1px solid rgba(17,24,39,.08);
-    }
-    .nav{display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 0}
-    .brand{display:flex; align-items:center; gap:12px; min-width:190px}
-    .logo{
-      width:38px; height:38px; border-radius:12px;
-      background: linear-gradient(135deg, rgba(59,91,219,.95), rgba(14,165,233,.85));
-      border:1px solid rgba(17,24,39,.10);
-      box-shadow:0 10px 26px rgba(15,23,42,.14);
-    }
-    .brand .name{font-weight:750; letter-spacing:.2px}
-    .brand .tag{font-size:12px; color:var(--muted2); margin-top:2px}
+    .stats{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--rule);border-radius:3px;margin:22px 0}
+    .stats div{padding:16px 10px;text-align:center;border-right:1px solid var(--rule)}
+    .stats div:last-child{border-right:0}
+    .stats b{display:block;font-family:var(--serif);font-size:28px;line-height:1.15;color:var(--accent)}
+    .stats span{font-size:13.5px;color:var(--muted)}
 
-    /* NAV LINKS: one line, no wrap */
-    .navlinks{
-      display:flex;
-      align-items:center;
-      gap:10px;
-      color:var(--muted);
-      font-size:14px;
-      white-space:nowrap;
-      flex-wrap:nowrap;
-      overflow:hidden;
-      text-overflow:ellipsis;
-      max-width: 60vw;
-    }
-    .navlinks a{
-      padding:8px 10px;
-      border-radius:10px;
-      transition: background .25s var(--ease), color .25s var(--ease), border-color .25s var(--ease);
-      border:1px solid transparent;
-    }
-    .navlinks a:hover{background:rgba(17,24,39,.05); color:var(--text)}
-    .navlinks a.active{
-      background:rgba(59,91,219,.10);
-      color:rgba(17,24,39,.92);
-      border-color:rgba(59,91,219,.18);
-    }
+    .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:20px 0 4px}
+    .steps div{border-top:3px solid var(--accent);padding-top:10px}
+    .steps b{display:block;margin-bottom:4px}
+    .steps p{font-size:15px;color:#3b424b;margin:0}
 
-    .navright{display:flex; gap:10px; align-items:center; justify-content:flex-end; min-width:190px}
+    .gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:20px}
+    .ex{border:1px solid var(--rule);border-radius:3px;overflow:hidden;display:flex;flex-direction:column;background:#fff}
+    .ex video{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#111}
+    .ex .body{padding:12px 14px 14px;font-size:14px;line-height:1.5}
+    .ex .tag{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);font-weight:600}
+    .ex .scn{margin:6px 0 8px;color:#333a43;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+    .ex details[open] ~ .scn, .ex.open .scn{-webkit-line-clamp:unset}
+    .ex summary{cursor:pointer;color:var(--accent);font-size:13.5px}
+    .ex ol{margin:8px 0 0;padding-left:20px;color:#333a43}
+    .ex li{margin-bottom:3px}
+    .ex li::marker{color:var(--good);font-weight:600}
 
-    .btn{
-      display:inline-flex; align-items:center; justify-content:center; gap:10px;
-      padding:10px 14px;
-      border-radius:14px;
-      border:1px solid rgba(17,24,39,.12);
-      background:rgba(255,255,255,.70);
-      color:rgba(17,24,39,.90);
-      font-weight:650;
-      font-size:14px;
-      cursor:pointer;
-      transition: transform .18s var(--ease), background .25s var(--ease), border-color .25s var(--ease);
-      box-shadow:0 10px 22px rgba(15,23,42,.10);
-      white-space:nowrap;
-    }
-    .btn:hover{transform:translateY(-1px); background:rgba(255,255,255,.85); border-color:rgba(17,24,39,.18)}
-    .btn.primary{
-      background: rgba(59,91,219,.92);
-      color:#fff;
-      border-color: rgba(59,91,219,.25);
-    }
-    .btn.primary:hover{background: rgba(59,91,219,.98)}
-    .btn.ghost{background:transparent; box-shadow:none}
-    .icon{width:16px; height:16px; display:inline-block}
+    .tablewrap{overflow-x:auto;margin:16px 0 6px}
+    table{border-collapse:collapse;width:100%;font-size:14.5px;font-variant-numeric:tabular-nums}
+    caption{caption-side:bottom;text-align:left;font-size:14px;color:var(--muted);padding-top:10px;line-height:1.5}
+    thead th{font-weight:600;text-align:right;padding:7px 10px;border-bottom:1px solid var(--ink);white-space:nowrap}
+    thead tr:first-child th{border-top:2px solid var(--ink);border-bottom:0;padding-bottom:2px}
+    thead th.grp{text-align:center;border-bottom:1px solid var(--rule)!important}
+    th.l, td.l{text-align:left}
+    tbody td{padding:6px 10px;text-align:right;border-bottom:1px solid #eceef0;white-space:nowrap}
+    tbody tr:last-child td{border-bottom:2px solid var(--ink)}
+    tbody tr.sep td{border-top:1px solid #b9bfc6}
+    td.acc{font-weight:600}
+    td.best{color:var(--accent);font-weight:700}
+    tr.ours td{background:var(--accent-soft)}
+    .small{font-size:14px;color:var(--muted)}
+    .two{display:grid;grid-template-columns:1fr 1fr;gap:34px;align-items:start}
 
-    /* mobile */
-    .hamburger{
-      display:none;
-      width:42px; height:42px;
-      border-radius:14px;
-      border:1px solid rgba(17,24,39,.12);
-      background:rgba(255,255,255,.70);
-      cursor:pointer;
-      align-items:center; justify-content:center;
-      gap:4px; flex-direction:column;
-      transition: background .25s var(--ease);
-    }
-    .hamburger:hover{background:rgba(255,255,255,.85)}
-    .hamburger span{display:block; width:18px; height:2px; background:rgba(17,24,39,.78); border-radius:999px}
-    .mobile-drawer{
-      display:none;
-      position:fixed;
-      inset:64px 16px auto 16px;
-      background:rgba(255,255,255,.92);
-      border:1px solid rgba(17,24,39,.10);
-      border-radius:18px;
-      padding:14px;
-      backdrop-filter: blur(14px);
-      box-shadow: var(--shadow2);
-      z-index:60;
-    }
-    .mobile-drawer a{
-      display:block; padding:12px 12px; border-radius:14px;
-      color:var(--muted);
-      transition: background .25s var(--ease), color .25s var(--ease);
-    }
-    .mobile-drawer a:hover{background:rgba(17,24,39,.05); color:var(--text)}
+    pre{background:var(--soft);border:1px solid var(--rule);border-radius:3px;padding:14px 16px;overflow-x:auto;font:13.5px/1.55 var(--mono);margin:12px 0 16px}
+    code{font-family:var(--mono);font-size:.92em;background:var(--soft);padding:1px 4px;border-radius:2px}
+    pre code{background:none;padding:0;font-size:inherit}
+    .copy{float:right;font:12.5px var(--sans);border:1px solid var(--rule);background:#fff;border-radius:3px;padding:3px 10px;cursor:pointer;color:var(--muted)}
+    .copy:hover{color:var(--ink);border-color:var(--ink)}
+    footer{border-top:1px solid var(--rule);padding:22px 0 40px;color:var(--muted);font-size:14px;text-align:center}
 
-    /* main / sections */
-    main{position:relative; z-index:1; padding-bottom:90px}
-    section{padding:70px 0; border-bottom:1px solid rgba(17,24,39,.08)}
-    section:last-child{border-bottom:none}
-
-    .section-title{
-      font-size:13px; letter-spacing:.18em; text-transform:uppercase;
-      color:var(--muted2); margin-bottom:10px;
+    @media (max-width:820px){
+      .gallery{grid-template-columns:1fr 1fr}
+      .stats{grid-template-columns:1fr 1fr}
+      .stats div:nth-child(2){border-right:0}
+      .stats div:nth-child(-n+2){border-bottom:1px solid var(--rule)}
+      .steps,.two{grid-template-columns:1fr}
+      header{padding-top:38px}
     }
-    h1{
-      font-size: clamp(38px, 5vw, 62px);
-      line-height:1.05;
-      margin:16px 0 10px;
-      letter-spacing:-0.02em;
-    }
-    h2{
-      font-size: clamp(22px, 2.3vw, 30px);
-      margin:12px 0 8px;
-      letter-spacing:-0.01em;
-    }
-    p{margin:10px 0 0; color:var(--muted); line-height:1.65; font-size:16px}
-
-    .gradient-text{
-      background: linear-gradient(90deg, rgba(59,91,219,.95), rgba(184,50,128,.85), rgba(14,165,233,.90));
-      -webkit-background-clip:text;
-      background-clip:text;
-      color:transparent;
-    }
-
-    /* HERO */
-    .hero{padding:78px 0 46px; border-bottom:none}
-    .hero-wrap{
-      display:flex;
-      align-items:flex-end;
-      justify-content:space-between;
-      gap:18px;
-      flex-wrap:wrap;
-    }
-    .pill{
-      display:inline-flex; align-items:center; gap:10px;
-      padding:10px 14px;
-      border-radius:999px;
-      border:1px solid rgba(17,24,39,.12);
-      background: rgba(255,255,255,.65);
-      color:var(--muted);
-      font-size:13px;
-      width:fit-content;
-      box-shadow:0 10px 18px rgba(15,23,42,.06);
-    }
-    .dot{width:8px;height:8px;border-radius:999px;background:var(--green); box-shadow:0 0 0 4px rgba(22,163,74,.12)}
-    .hero-sub{font-size:18px; max-width:70ch}
-    .hero-actions{display:flex; flex-wrap:wrap; gap:10px; margin-top:18px}
-
-    /* cards / layouts */
-    .card{
-      border-radius: var(--r2);
-      background: rgba(255,255,255,.72);
-      border:1px solid rgba(17,24,39,.10);
-      box-shadow: var(--shadow2);
-      overflow:hidden;
-    }
-    .card.pad{padding:18px}
-    .card.glow{
-      background:
-        linear-gradient(180deg, rgba(255,255,255,.86), rgba(255,255,255,.66)) padding-box,
-        linear-gradient(135deg, rgba(59,91,219,.35), rgba(184,50,128,.22), rgba(14,165,233,.22)) border-box;
-      border:1px solid transparent;
-      box-shadow: var(--shadow);
-    }
-
-    .grid2{display:grid; grid-template-columns: 1fr 1fr; gap:16px; margin-top:18px}
-    .grid3{display:grid; grid-template-columns: repeat(3, 1fr); gap:14px; margin-top:16px}
-
-    .li{
-      padding:14px;
-      border-radius:18px;
-      background: rgba(255,255,255,.68);
-      border:1px solid rgba(17,24,39,.10);
-      box-shadow:0 10px 22px rgba(15,23,42,.06);
-    }
-    .li b{color:rgba(17,24,39,.92)}
-    .li p{margin-top:6px; font-size:14px}
-
-    .steps{margin-top:14px; display:grid; gap:12px}
-    .step{
-      display:flex; gap:12px;
-      padding:14px;
-      border-radius:18px;
-      background: rgba(255,255,255,.68);
-      border:1px solid rgba(17,24,39,.10);
-      align-items:flex-start;
-      box-shadow:0 10px 22px rgba(15,23,42,.06);
-    }
-    .badge{
-      width:34px; height:34px; border-radius:12px;
-      display:flex; align-items:center; justify-content:center;
-      font-weight:800; color:#fff;
-      background: linear-gradient(135deg, rgba(59,91,219,.95), rgba(14,165,233,.90));
-      box-shadow:0 10px 16px rgba(15,23,42,.14);
-      flex: 0 0 auto;
-    }
-    .step h3{margin:0; font-size:16px}
-    .step p{margin-top:6px; font-size:14px; color:var(--muted)}
-
-    /* video gallery */
-    .video{
-      width:100%;
-      aspect-ratio: 16/9;
-      background: rgba(15,23,42,.06);
-      border-bottom: 1px solid rgba(17,24,39,.10);
-      display:block;
-      object-fit:cover;
-    }
-    .vmeta{padding:14px 16px 16px}
-    .vmeta .cap{color:var(--muted2); font-size:13px; margin-top:6px; line-height:1.5}
-
-    /* results table */
-    .table-wrap{
-      margin-top:14px;
-      overflow:auto;
-      border-radius:18px;
-      border:1px solid rgba(17,24,39,.10);
-      background: rgba(255,255,255,.72);
-      box-shadow: 0 12px 30px rgba(15,23,42,.08);
-    }
-    table{width:100%; border-collapse:collapse; min-width: 680px}
-    th, td{
-      padding:12px 12px;
-      border-bottom:1px solid rgba(17,24,39,.10);
-      text-align:left;
-      font-size:14px;
-      white-space:nowrap;
-    }
-    th{color:rgba(17,24,39,.82); font-weight:750; background:rgba(17,24,39,.03)}
-    td{color:var(--muted)}
-    tr:last-child td{border-bottom:none}
-    .score{
-      font-weight:800;
-      color:rgba(17,24,39,.90);
-    }
-    .bar{
-      height:10px;
-      width:240px;
-      border-radius:999px;
-      background: rgba(17,24,39,.06);
-      overflow:hidden;
-      border:1px solid rgba(17,24,39,.10);
-    }
-    .bar > span{
-      display:block;
-      height:100%;
-      width:0%;
-      background: linear-gradient(90deg, rgba(59,91,219,.92), rgba(14,165,233,.82));
-      border-radius:999px;
-    }
-
-    /* rank badge */
-    .rank{
-      display:inline-flex;
-      align-items:center;
-      justify-content:center;
-      min-width:28px;
-      height:22px;
-      padding:0 8px;
-      border-radius:999px;
-      border:1px solid rgba(17,24,39,.12);
-      background:rgba(255,255,255,.70);
-      color:rgba(17,24,39,.85);
-      font-weight:750;
-      font-size:12px;
-    }
-
-    /* code block */
-    pre{
-      margin:14px 0 0;
-      padding:14px;
-      border-radius:18px;
-      background: rgba(15,23,42,.04);
-      border:1px solid rgba(17,24,39,.10);
-      overflow:auto;
-      color:rgba(17,24,39,.88);
-      font-size:13px;
-      line-height:1.55;
-    }
-    .copyrow{
-      display:flex;
-      justify-content:space-between;
-      align-items:center;
-      gap:12px;
-      margin-top:12px;
-      flex-wrap:wrap;
-    }
-
-    /* toast */
-    .toast{
-      position:fixed;
-      left:50%;
-      bottom:22px;
-      transform: translateX(-50%) translateY(10px);
-      opacity:0;
-      pointer-events:none;
-      z-index:80;
-      background: rgba(255,255,255,.92);
-      border:1px solid rgba(17,24,39,.12);
-      border-radius:999px;
-      padding:10px 14px;
-      color: rgba(17,24,39,.86);
-      font-size:13px;
-      backdrop-filter: blur(10px);
-      transition: opacity .28s var(--ease), transform .28s var(--ease);
-      box-shadow: 0 18px 60px rgba(15,23,42,.10);
-    }
-    .toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
-
-    /* reveal */
-    .reveal{opacity:0; transform:translateY(14px); transition: opacity .8s var(--ease), transform .8s var(--ease)}
-    .reveal.on{opacity:1; transform:translateY(0)}
-
-    /* footer */
-    footer{padding:34px 0 54px; color:var(--muted2); font-size:13px; text-align:center}
-    footer a{text-decoration:underline; text-underline-offset:3px}
-
-    /* back-to-top */
-    .topbtn{
-      position:fixed;
-      right:18px; bottom:18px;
-      z-index:70;
-      width:44px; height:44px;
-      border-radius:16px;
-      border:1px solid rgba(17,24,39,.12);
-      background: rgba(255,255,255,.78);
-      backdrop-filter: blur(10px);
-      color: rgba(17,24,39,.86);
-      cursor:pointer;
-      display:flex; align-items:center; justify-content:center;
-      box-shadow: 0 18px 60px rgba(15,23,42,.10);
-      opacity:0; transform:translateY(10px);
-      pointer-events:none;
-      transition: opacity .25s var(--ease), transform .25s var(--ease), background .25s var(--ease);
-    }
-    .topbtn.show{opacity:1; transform:translateY(0); pointer-events:auto}
-    .topbtn:hover{background:rgba(255,255,255,.92)}
-
-    @media (max-width: 980px){
-      .navlinks{display:none}
-      .hamburger{display:flex}
-      .grid2{grid-template-columns:1fr}
-      .grid3{grid-template-columns:1fr}
-      .navright,.brand{min-width:auto}
-    }
+    @media (max-width:540px){ .gallery{grid-template-columns:1fr} nav a.link{font-size:13px} nav .wrap{gap:16px} }
   </style>
 </head>
+<body id="top">
 
-<body>
-  <div class="grain" aria-hidden="true"></div>
-  <div class="orb o1" aria-hidden="true"></div>
-  <div class="orb o2" aria-hidden="true"></div>
-  <div class="orb o3" aria-hidden="true"></div>
+<nav>
+  <div class="wrap">
+    <a class="name" href="#top">SimuScene</a>
+    <a class="link" href="#abstract">Abstract</a>
+    <a class="link" href="#task">Task</a>
+    <a class="link" href="#examples">Examples</a>
+    <a class="link" href="#dataset">Dataset</a>
+    <a class="link" href="#results">Results</a>
+    <a class="link" href="#use">Usage</a>
+    <a class="link" href="#cite">Citation</a>
+  </div>
+</nav>
 
-  <header>
-    <div class="container">
-      <div class="nav">
-        <a class="brand" href="#top" aria-label="SimuScene home">
-          <div class="logo" aria-hidden="true"></div>
-          <div>
-            <div class="name">SimuScene</div>
-            <div class="tag">Text → Code → Video</div>
-          </div>
-        </a>
+<div class="wrap">
 
-        <nav class="navlinks" aria-label="Primary navigation">
-          <a href="#highlights">Highlights</a>
-          <a href="#benchmark">Benchmark</a>
-          <a href="#pipeline">Pipeline</a>
-          <a href="#resources">Resources</a>
-          <a href="#citation">Citation</a>
-        </nav>
+<header>
+  <h1><span class="proj">SimuScene</span>Training and Benchmarking Code Generation for Physics-Inspired Animations</h1>
+  <div class="authors">
+    <span>Yanan Wang</span><span>Renxi Wang</span><span>Yongxin Wang</span><span>Xuezhi Liang</span>
+    <span>Fajri Koto</span><span>Timothy Baldwin</span><span>Xiaodan Liang</span><span>Haonan Li</span>
+  </div>
+  <div class="buttons">
+    <a class="btn" href="https://arxiv.org/abs/2602.10840" target="_blank" rel="noopener">Paper</a>
+    <a class="btn" href="https://github.com/Yanan-Wang-cs/SimuScene" target="_blank" rel="noopener">Code</a>
+    <a class="btn primary" href="https://huggingface.co/datasets/yananwang-MBZUAI/SimuScene" target="_blank" rel="noopener">Dataset</a>
+    <a class="btn" href="#cite">BibTeX</a>
+  </div>
+</header>
 
-        <div class="navright">
-          <a class="btn primary" id="datasetTopBtn" href="https://huggingface.co/datasets/yananwang-MBZUAI/SimuScene" target="_blank" rel="noopener">
-            Download Dataset
-            <svg class="icon" viewBox="0 0 24 24" fill="none">
-              <path d="M12 3v10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              <path d="M8 11l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M4 19h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-          </a>
+<figure style="margin-top:0">
+  <video controls preload="none" playsinline poster="static/demo_poster.jpg" src="SimuScene_demo.mp4"></video>
+  <figcaption class="center">Overview video (2.5 min). All animations shown are rendered from code written by DeepSeek-R1-0528 for scenarios in the SimuScene test set.</figcaption>
+</figure>
 
-          <button class="hamburger" id="hamburger" aria-label="Open menu" aria-expanded="false">
-            <span></span><span></span><span></span>
-          </button>
-        </div>
+<section id="abstract">
+  <h2 class="center">Abstract</h2>
+  <p class="abstract">
+    Large language models (LLMs) have been widely studied in areas such as mathematical reasoning, complex coding,
+    and scientific problem solving. However, their ability to generate executable code that visually depicts
+    physical scenarios and their qualitative dynamics remains underexplored. We propose SimuScene, a systematic
+    study that trains and evaluates LLMs on code generation for physics-inspired animations across 52 concepts
+    spanning five physics domains. We build an automated data collection pipeline with human verification to
+    ensure quality. The resulting dataset contains 7,659 scenarios, including a 334-example human-verified test
+    set. We evaluate 15 LLMs: the best reaches 41.2% Avg@8 accuracy, and all others remain below 30%,
+    demonstrating the difficulty of generating animations that are both executable and visually aligned with
+    physical scenario descriptions. Finally, we introduce a reinforcement learning pipeline that uses visual
+    rewards from code-generated videos to train text-only LLMs, with a vision-language model evaluating videos
+    through verification questions. Experiments show that training with our data and video-based rewards
+    improves performance on SimuScene.
+  </p>
+</section>
+
+<section id="task">
+  <h2>Task</h2>
+  <p class="lead">
+    A model receives a written physical scenario and must write a Python program. The program is executed, and the
+    video it renders is checked against the scenario. Each scenario comes with a set of True/False verification
+    questions about what the video should show; a response is counted as correct only if a vision-language judge
+    answers every question as true.
+  </p>
+  <div class="steps">
+    <div><b>1. Text to code</b><p>The model reads the scenario and a prompt that fixes the output format (an MP4 file, 10–20 seconds, 30 fps), and writes a self-contained Python script.</p></div>
+    <div><b>2. Code to video</b><p>The script is run in a sandbox with time and memory limits. Scripts that fail, or that write no playable video, count as incorrect.</p></div>
+    <div><b>3. Video to verdict</b><p>A vision-language model watches the video and answers the scenario's 4–12 verification questions. All must be true.</p></div>
+  </div>
+  <figure>
+    <img src="static/data_pipeline.png" alt="Diagram of the SimuScene dataset construction pipeline and the evaluation pipeline" loading="lazy">
+    <figcaption><b>Dataset construction and evaluation.</b> Scenarios are expanded from 52 concepts by combining basic scenarios with one to three additional conditions, filtered for plausibility, and paired with verification questions that a second model reviews for coverage. The test set is then verified by human annotators.</figcaption>
+  </figure>
+</section>
+
+<section id="examples">
+  <h2>Examples</h2>
+  <p class="lead">Six test scenarios with an animation that passes all verification questions. Each video was rendered from code generated by DeepSeek-R1-0528 and was judged correct by both the human annotators and the automatic judge.</p>
+  <div class="gallery" id="gallery"></div>
+</section>
+
+<section id="dataset">
+  <h2>Dataset</h2>
+  <div class="stats">
+    <div><b>7,659</b><span>scenarios</span></div>
+    <div><b>52</b><span>physics concepts</span></div>
+    <div><b>5</b><span>domains</span></div>
+    <div><b>334</b><span>human-verified test scenarios</span></div>
+  </div>
+  <div class="two">
+    <div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th class="l">Domain</th><th>Concepts</th><th>Scenarios</th><th>Share</th></tr></thead>
+          <tbody>
+            <tr><td class="l">Mechanics</td><td>24</td><td>3,533</td><td>46.1%</td></tr>
+            <tr><td class="l">Electromagnetism</td><td>16</td><td>1,997</td><td>26.0%</td></tr>
+            <tr><td class="l">Optics</td><td>6</td><td>840</td><td>11.0%</td></tr>
+            <tr><td class="l">Fluid Mechanics</td><td>2</td><td>724</td><td>9.5%</td></tr>
+            <tr><td class="l">Thermodynamics</td><td>4</td><td>565</td><td>7.4%</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th class="l">Split</th><th>Scenarios</th><th class="l">Contents</th></tr></thead>
+          <tbody>
+            <tr><td class="l">Test</td><td>334</td><td class="l">verified and corrected by annotators</td></tr>
+            <tr><td class="l">SFT</td><td>3,000</td><td class="l">with 8,903 verified responses</td></tr>
+            <tr><td class="l">RL</td><td>4,325</td><td class="l">scenario and questions only</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small">Every concept has at least four test scenarios. The three splits share no scenario, and no test scenario is textually identical to a training scenario.</p>
+    </div>
+    <figure style="margin:0">
+      <img src="static/sunburst_chart.png" alt="Sunburst chart of the 52 concepts grouped by the five physics domains" loading="lazy" style="border:0">
+      <figcaption class="center">Concepts (outer ring) grouped by domain (inner ring).</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="results">
+  <h2>Results</h2>
+
+  <h3>Benchmark of 15 language models</h3>
+  <p class="lead">Each model answers every test scenario eight times. <b>Avg@8</b> is the mean over all responses; <b>Pass@8</b> counts a scenario if any of its eight responses qualifies. Most models produce runnable code almost every time, yet few of the resulting animations match the scenario.</p>
+  <div class="tablewrap">
+    <table id="bench">
+      <thead>
+        <tr><th class="l" rowspan="2">Model</th><th rowspan="2">Size</th><th class="grp" colspan="4">Avg@8 (%)</th><th class="grp" colspan="4">Pass@8 (%)</th></tr>
+        <tr><th>E.R.</th><th>R.R.</th><th>P.R.</th><th>Acc.</th><th>E.R.</th><th>R.R.</th><th>P.R.</th><th>Acc.</th></tr>
+      </thead>
+      <tbody></tbody>
+      <caption>E.R.: a valid program was extracted and launched. R.R.: it wrote a non-empty video. P.R.: the video is playable. Acc.: all verification questions were judged true (primary metric). Rows are ordered by Avg@8 accuracy. * non-thinking mode.</caption>
+    </table>
+  </div>
+
+  <div class="two" style="margin-top:14px">
+    <div>
+      <h3>Accuracy by domain (GLM-5.2)</h3>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th class="l">Domain</th><th>Avg@8</th><th>Pass@8</th></tr></thead>
+          <tbody>
+            <tr><td class="l">Mechanics</td><td>41.2</td><td>79.4</td></tr>
+            <tr><td class="l">Electromagnetism</td><td>39.8</td><td>79.3</td></tr>
+            <tr><td class="l">Optics</td><td>36.2</td><td>69.2</td></tr>
+            <tr><td class="l">Fluid Mechanics</td><td>44.0</td><td>80.0</td></tr>
+            <tr><td class="l">Thermodynamics</td><td>49.1</td><td>92.9</td></tr>
+          </tbody>
+        </table>
       </div>
     </div>
-
-    <div class="mobile-drawer container" id="drawer" role="dialog" aria-modal="true" aria-label="Mobile menu">
-      <a href="#highlights">Highlights</a>
-      <a href="#benchmark">Benchmark</a>
-      <a href="#pipeline">Pipeline</a>
-      <a href="#results">Results</a>
-      <a href="#resources">Resources</a>
-      <a href="#citation">Citation</a>
+    <div>
+      <h3>Agreement of judges with human labels</h3>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th class="l">Judge</th><th>Agreement (%)</th></tr></thead>
+          <tbody>
+            <tr><td class="l">GPT-5 Mini (video)</td><td class="best">93.2</td></tr>
+            <tr><td class="l">Qwen2.5-VL-72B-Instruct (video)</td><td>87.8</td></tr>
+            <tr><td class="l">GLM-4.6V (video)</td><td>84.5</td></tr>
+            <tr><td class="l">Qwen3-VL-235B-A22B-Instruct (video)</td><td>84.3</td></tr>
+            <tr><td class="l">InternVL-3.5 (video)</td><td>83.4</td></tr>
+            <tr class="sep"><td class="l">GPT-5 Mini reading the code only</td><td>76.1</td></tr>
+          </tbody>
+          <caption>Measured on 2,472 playable videos from DeepSeek-R1-0528, labelled by two annotators (87% agreement before adjudication).</caption>
+        </table>
+      </div>
     </div>
-  </header>
+  </div>
 
-  <main id="top" class="container">
-    <section class="hero">
-      <div class="reveal">
-        <div class="pill">
-          <span class="dot" aria-hidden="true"></span>
-          <span>Benchmarking code generation for physics-inspired animations</span>
-        </div>
+  <h3>Training with the SimuScene data</h3>
+  <p class="lead">Supervised fine-tuning on the verified responses, followed by reinforcement learning in which the reward comes from judging the rendered video, raises accuracy for both a 7B and a 32B model.</p>
+  <div class="tablewrap" style="max-width:640px">
+    <table>
+      <thead>
+        <tr><th class="l">Model</th><th class="l">Stage</th><th>Avg@8 Acc.</th><th>Pass@8 Acc.</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="l" rowspan="3">DeepSeek-R1-Distill-Qwen-7B</td><td class="l">Base</td><td>0.1</td><td>0.3</td></tr>
+        <tr><td class="l">+ SFT</td><td>9.4</td><td>33.5</td></tr>
+        <tr class="ours"><td class="l">+ SFT + RL</td><td class="acc">12.8</td><td class="acc">40.1</td></tr>
+        <tr class="sep"><td class="l" rowspan="3">Qwen3-32B</td><td class="l">Base</td><td>18.3</td><td>51.8</td></tr>
+        <tr><td class="l">+ SFT</td><td>22.5</td><td>56.6</td></tr>
+        <tr class="ours"><td class="l">+ SFT + RL</td><td class="acc">39.6</td><td class="acc">81.4</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
 
-        <div class="hero-wrap">
-          <div style="min-width:min(720px,100%);">
-            <h1>
-              <span class="gradient-text">SimuScene</span><br/>
-              Training &amp; Benchmarking Code Generation for Physics-Inspired Animations
-            </h1>
-            <p class="hero-sub">
-              Given a natural-language physical scenario, models generate executable Python code that renders a
-              physics-inspired animation. Correctness is judged by whether the rendered qualitative dynamics are
-              visually aligned with the description — verified by a vision-language model over verification questions.
-            </p>
+<section id="use">
+  <h2>Using the dataset</h2>
+  <p class="lead">The dataset is three JSON Lines files on Hugging Face. Download them and read them directly:</p>
+<pre><code>pip install -U huggingface_hub
+huggingface-cli download yananwang-MBZUAI/SimuScene --repo-type dataset --local-dir data</code></pre>
+<pre><code>import json
 
-            <div class="hero-actions">
-              <!-- TODO: replace -->
-              <a class="btn" href="https://arxiv.org/abs/2602.10840" target="_blank" rel="noopener">Paper</a>
-              <a class="btn" href="https://github.com/Yanan-Wang-cs/SimuScene" target="_blank" rel="noopener">Code</a>
-              <a class="btn primary" href="https://huggingface.co/datasets/yananwang-MBZUAI/SimuScene" target="_blank" rel="noopener">Download Dataset</a>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+test = [json.loads(line) for line in open("data/val.jsonl", encoding="utf-8")]
 
-    <!-- VIDEO GALLERY -->
-    <section id="videos">
-      <div class="reveal">
-        <div class="section-title">Videos</div>
-        <h2>Animation gallery</h2>
+item = test[0]
+item["question"]                          # the scenario description (model input)
+item["domain"], item["type"]              # e.g. "Mechanics", "Simple_Pendulum"
+[q["question"] for q in item["vlm_questions"]["vlm_questions"]]   # verification questions</code></pre>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th class="l">File</th><th>Rows</th><th class="l">Purpose</th></tr></thead>
+      <tbody>
+        <tr><td class="l"><code>val.jsonl</code></td><td>334</td><td class="l">Test set for benchmarking</td></tr>
+        <tr><td class="l"><code>SFT.jsonl</code></td><td>8,903</td><td class="l">Scenarios with a verified response (reasoning and code) for supervised fine-tuning</td></tr>
+        <tr><td class="l"><code>RL.jsonl</code></td><td>4,325</td><td class="l">Scenarios with verification questions for reinforcement learning</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="lead" style="margin-top:14px">The <a href="https://github.com/Yanan-Wang-cs/SimuScene" target="_blank" rel="noopener">code repository</a> documents every field and provides the full evaluation pipeline (prompt construction, sandboxed execution, video judging and metrics) as well as the scripts used to construct the dataset.</p>
+</section>
 
-        <div class="grid3">
-          <div class="card">
-            <video class="video" src="video_3907_6.mp4" autoplay muted loop playsinline preload="auto"></video>
-            <div class="vmeta">
-              <b>Mechanics</b>
-              <div class="cap">Within a 5-meter diameter, glass-walled circular room, a 2-meter diameter wooden carousel spins on a frictionless central axis at a constant rate of 0.5 revolutions per second. A small, 0.2 kg rubber ball is placed 1 meter from the axis on the smooth wooden surface. The problem is to determine the ball's trajectory and final position after 15 seconds, considering the Coriolis force and absence of friction.</div>
-            </div>
-          </div>
+<section id="cite">
+  <h2>Citation</h2>
+  <button class="copy" id="copy">Copy</button>
+<pre id="bib"><code>@misc{simuscene2026,
+  title         = {Training and Benchmarking Code Generation for Physics-Inspired Animations},
+  author        = {Yanan Wang and Renxi Wang and Yongxin Wang and Xuezhi Liang and Fajri Koto and Timothy Baldwin and Xiaodan Liang and Haonan Li},
+  year          = {2026},
+  eprint        = {2602.10840},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.LG},
+  url           = {https://arxiv.org/abs/2602.10840}
+}</code></pre>
+</section>
 
-          <div class="card">
-            <video class="video" src="video_1394_1.mp4" autoplay muted loop playsinline></video>
-            <div class="vmeta">
-              <b>Optics</b>
-              <div class="cap">In a 2m x 0.5m x 0.3m acrylic tank filled with water up to 0.25m, a collimated beam of white light enters the water at a 10-degree angle from a 75-watt incandescent bulb. At the water surface, a thin film of soap creates an interference pattern. The room is set to a consistent 21°C. The film causes additional dispersion of the light, forming a complex, iridescent rainbow on the tank's bottom. Over 20 seconds, as the soap film slowly thins due to evaporation, the rainbow patterns shift and change, displaying a rich interplay of colors that gradually fade.</div>
-            </div>
-          </div>
+</div>
 
-          <div class="card">
-            <video class="video" src="video_2139_0.mp4" autoplay muted loop playsinline></video>
-            <div class="vmeta">
-              <b>Fluid Mechanics</b>
-              <div class="cap">Inside a rectangular aquarium with dimensions of 100 cm by 50 cm and filled to a height of 40 cm with a transparent gel, a small stainless steel disc with a radius of 7 cm is submerged and fixed horizontally at a depth of 20 cm. The disc is rotated at a constant speed of 22 revolutions per minute by an overhead motor. The rotation of the disc generates vortices that influence the movement of suspended fine glitter particles within the gel. Over the course of 14 seconds, the glitter particles are swept into helical paths by the vortices, gradually forming concentrated, spiral formations that trace the flow patterns within the gel, showcasing the interaction of rotational motion with a semi-solid medium.</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+<footer>
+  <div class="wrap">SimuScene · dataset released under CC BY 4.0 · <a href="#top">Back to top</a></div>
+</footer>
 
-    <!-- HIGHLIGHTS -->
-    <section id="highlights">
-      <div class="reveal">
-        <div class="section-title">Highlights</div>
-        <h2>What SimuScene brings</h2>
-
-        <div class="grid3">
-          <div class="li">
-            <b>A benchmark for physics-inspired animation generation</b>
-            <p>SimuScene is a novel task, dataset, and benchmark for physical-scenario understanding,
-              qualitative dynamics, and animation-oriented code generation — spanning 52 concepts across
-              five physics domains, with a rigorously human-verified 334-scenario test set and
-              quality-controlled training data.</p>
-          </div>
-          <div class="li">
-            <b>Frontier LLMs still struggle</b>
-            <p>We evaluate 10 contemporary LLMs and find the task challenging: even the strongest model
-              reaches only ~21.5% Avg@8 accuracy, exposing the gap between generating video-producing code
-              and producing animations that faithfully capture physical dynamics.</p>
-          </div>
-          <div class="li">
-            <b>Code–Video–Judge reinforcement learning</b>
-            <p>An automated pipeline executes generated code into videos and uses a vision-language model
-              to answer verification questions. The resulting visual reward trains text-only models via RL,
-              improving text-to-code-to-video consistency with no evidence of reward hacking.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- BENCHMARK -->
-    <section id="benchmark">
-      <div class="reveal">
-        <div class="section-title">Benchmark</div>
-        <h2>Frontier LLMs on the SimuScene benchmark</h2>
-
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Rank</th>
-                <th>Model</th>
-                <th>Avg@8 (↑)</th>
-                <th>Pass@8 (↑)</th>
-                <th>Visualization</th>
-              </tr>
-            </thead>
-            <tbody>
-              <!-- data-score is used for sorting + bar width (treat as Pass@8 percentage) -->
-              <tr data-score="30.5">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>Qwen3-32B</td>
-                <td class="score">11.1%</td>
-                <td class="score">30.5%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-              <tr data-score="32.0">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>GPT-oss-20b</td>
-                <td class="score">10.5%</td>
-                <td class="score">32.0%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-              <tr data-score="37.4">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>GPT-oss-120b</td>
-                <td class="score">14.0%</td>
-                <td class="score">37.4%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-              <tr data-score="37.4">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>Gemini-2.5-pro</td>
-                <td class="score">12.7%</td>
-                <td class="score">37.4%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-              <tr data-score="40.7">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>DeepSeek-V3.1</td>
-                <td class="score">14.5%</td>
-                <td class="score">40.7%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-              <tr data-score="41.0">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>Qwen3-235B-A22B</td>
-                <td class="score">15.1%</td>
-                <td class="score">41.0%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-              <tr data-score="42.5">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>GPT-o4-mini</td>
-                <td class="score">17.2%</td>
-                <td class="score">42.5%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-              <tr data-score="45.2">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>GPT-o3</td>
-                <td class="score">15.9%</td>
-                <td class="score">45.2%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-              <tr data-score="52.7">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>DeepSeek-R1-0528</td>
-                <td class="score">21.5%</td>
-                <td class="score">52.7%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-              <tr data-score="59.9">
-                <td class="rankcell"><span class="rank">—</span></td>
-                <td>GPT-5-medium</td>
-                <td class="score">20.5%</td>
-                <td class="score">59.9%</td>
-                <td><div class="bar"><span></span></div></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- PIPELINE -->
-    <section id="pipeline">
-      <div class="reveal">
-        <div class="section-title">Pipeline</div>
-        <h2>How evaluation works</h2>
-        <p>SimuScene evaluates whether the generated animation is visually aligned with the intended physical dynamics.</p>
-
-        <div class="steps">
-          <div class="step">
-            <div class="badge">1</div>
-            <div>
-              <h3>Text → Code</h3>
-              <p>The model writes executable Python code that renders the scenario from a natural-language description.</p>
-            </div>
-          </div>
-
-          <div class="step">
-            <div class="badge">2</div>
-            <div>
-              <h3>Code → Video</h3>
-              <p>Run the program to render a short video of object trajectories and interactions.</p>
-            </div>
-          </div>
-
-          <div class="step">
-            <div class="badge">3</div>
-            <div>
-              <h3>Video → Judgement</h3>
-              <p>A VLM answers verification questions to decide whether the dynamics match the description.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- RESOURCES -->
-    <section id="resources">
-      <div class="reveal">
-        <div class="section-title">Resources</div>
-        <h2>Downloads & links</h2>
-
-        <div class="grid2">
-          <div class="card pad">
-            <b>Dataset</b>
-            <p>Direct download for the benchmark dataset.</p>
-            <div style="margin-top:12px;">
-              <a class="btn primary" href="https://huggingface.co/datasets/yananwang-MBZUAI/SimuScene" target="_blank" rel="noopener">
-                Download Dataset
-              </a>
-            </div>
-          </div>
-
-          <div class="card pad">
-            <b>Project</b>
-            <p>Paper, code, models, and demo materials.</p>
-            <div class="hero-actions" style="margin-top:12px;">
-              <a class="btn" href="https://arxiv.org/abs/2602.10840" target="_blank" rel="noopener">Paper</a>
-              <a class="btn" href="https://github.com/Yanan-Wang-cs/SimuScene" target="_blank" rel="noopener">Code</a>
-              <a class="btn" href="https://github.com/Yanan-Wang-cs/SimuScene" target="_blank" rel="noopener">Models</a>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- CITATION -->
-    <section id="citation">
-      <div class="reveal">
-        <div class="section-title">Citation</div>
-        <h2>BibTeX</h2>
-        <p>If you use SimuScene in your research, please cite:</p>
-
-        <div class="copyrow">
-          <button class="btn" id="copyBtn">
-            <svg class="icon" viewBox="0 0 24 24" fill="none">
-              <path d="M9 9h10v12H9V9Z" stroke="currentColor" stroke-width="1.8" />
-              <path d="M5 3h10v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              <path d="M5 7H7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              <path d="M5 11H7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              <path d="M5 15H7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-            Copy BibTeX
-          </button>
-        </div>
-
-        <pre id="bibtex">@misc{simuscene2026,
-          title={Training and Benchmarking Code Generation for Physics-Inspired Animations},
-          author={Yanan Wang and Renxi Wang and Yongxin Wang and Xuezhi Liang and Fajri Koto and Timothy Baldwin and Xiaodan Liang and Haonan Li},
-          year={2026},
-          eprint={2602.10840},
-          archivePrefix={arXiv},
-          primaryClass={cs.LG},
-          url={https://arxiv.org/abs/2602.10840}, 
-    }</pre>
-      </div>
-    </section>
-
-    <footer>
-      <div>© <span id="year"></span> SimuScene · <a href="#top">Back to top</a></div>
-    </footer>
-  </main>
-
-  <button class="topbtn" id="topBtn" aria-label="Back to top" title="Back to top">
-    <svg class="icon" viewBox="0 0 24 24" fill="none">
-      <path d="M12 5l-6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-      <path d="M12 5l6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-      <path d="M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-    </svg>
-  </button>
-
-  <div class="toast" id="toast">Copied!</div>
-
-  <script>
-    const $ = (sel, root=document) => root.querySelector(sel);
-    const $$ = (sel, root=document) => Array.from(root.querySelectorAll(sel));
-
-    $("#year").textContent = new Date().getFullYear();
-
-    // mobile menu
-    const hamburger = $("#hamburger");
-    const drawer = $("#drawer");
-    let drawerOpen = false;
-
-    function setDrawer(open){
-      drawerOpen = open;
-      hamburger.setAttribute("aria-expanded", String(open));
-      drawer.style.display = open ? "block" : "none";
+<script>
+// ---- benchmark table (values from the paper) ----
+var BENCH = [
+  ["GLM-5.2","753B",86.8,85.5,81.3,41.2,100.0,100.0,100.0,79.3],
+  ["GPT-5-medium","–",99.7,80.2,75.9,28.9,100.0,100.0,100.0,72.5],
+  ["Qwen3.5-397B-A17B-FP8","397B",95.0,92.0,81.3,26.7,100.0,100.0,100.0,62.6],
+  ["DeepSeek-R1-0528","671B",99.4,97.2,92.5,26.3,100.0,100.0,100.0,60.2],
+  ["GPT-o4-mini","–",99.6,98.6,97.1,25.3,100.0,100.0,100.0,60.8],
+  ["Qwen3-235B-A22B","235B",99.7,96.8,89.2,24.7,100.0,100.0,100.0,58.4],
+  ["Gemini-2.5-pro","–",99.1,78.4,57.6,20.3,100.0,100.0,97.9,59.9],
+  ["GPT-o3","–",99.0,76.5,73.7,18.8,100.0,100.0,100.0,55.1],
+  ["Qwen3-32B","32B",99.8,97.3,85.0,18.3,100.0,100.0,100.0,51.8],
+  ["Qwen3.5-122B-A10B","122B",91.2,82.0,65.1,18.3,100.0,100.0,100.0,53.9],
+  ["DeepSeek-V3.1 *","671B",99.9,95.9,86.7,16.8,100.0,100.0,100.0,48.2],
+  ["DeepSeek-V4-Pro *","1.6T",99.2,78.7,65.5,15.9,100.0,100.0,99.7,52.7],
+  ["GPT-oss-120b *","120B",100.0,94.6,90.4,15.3,100.0,100.0,100.0,41.6],
+  ["GPT-oss-20b *","21.5B",99.3,93.2,84.7,13.5,100.0,100.0,100.0,38.9],
+  ["Qwen3.5-27B","27B",85.5,78.5,50.6,13.4,100.0,100.0,99.4,44.9]
+];
+(function(){
+  var tb = document.querySelector('#bench tbody'), html = '';
+  BENCH.forEach(function(r, i){
+    html += '<tr><td class="l">' + r[0] + '</td><td>' + r[1] + '</td>';
+    for (var k = 2; k < 10; k++){
+      var cls = (k === 5 || k === 9) ? (i === 0 ? 'acc best' : 'acc') : '';
+      html += '<td' + (cls ? ' class="' + cls + '"' : '') + '>' + r[k].toFixed(1) + '</td>';
     }
-    hamburger.addEventListener("click", () => setDrawer(!drawerOpen));
-    drawer.addEventListener("click", (e) => {
-      if (e.target.tagName.toLowerCase() === "a") setDrawer(false);
-    });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") setDrawer(false); });
-    document.addEventListener("click", (e) => {
-      if (!drawerOpen) return;
-      const within = drawer.contains(e.target) || hamburger.contains(e.target);
-      if (!within) setDrawer(false);
-    });
+    html += '</tr>';
+  });
+  tb.innerHTML = html;
+})();
 
-    // reveal on scroll
-    const io = new IntersectionObserver((entries) => {
-      for (const ent of entries) if (ent.isIntersecting) ent.target.classList.add("on");
-    }, { threshold: 0.12 });
-    $$(".reveal").forEach(el => io.observe(el));
-
-    // active nav link
-    const navLinks = $$(".navlinks a");
-    const sections = ["#highlights","#benchmark","#pipeline","#resources","#citation"]
-      .map(id => $(id)).filter(Boolean);
-
-    const navIO = new IntersectionObserver((entries) => {
-      entries.forEach(ent => {
-        if (!ent.isIntersecting) return;
-        const id = "#" + ent.target.id;
-        navLinks.forEach(a => a.classList.toggle("active", a.getAttribute("href") === id));
+// ---- example gallery ----
+var EXAMPLES = [
+  {id:"25018_7", domain:"Mechanics", concept:"Simple Pendulum",
+   text:"Inside a transparent 2.5-meter-tall chamber, a simple pendulum with a light string of length 1.2 meters and a bob of mass 0.25 kg is used to compare small and larger swing angles. First, the bob is released from rest at a 10° angle and its oscillation period is measured over several cycles. Next, the bob is released from rest at a 45° angle. The bob again swings in a smooth arc, but the measured period is noticeably longer than in the 10° case because the small-angle approximation no longer holds. A display shows the angle over time and highlights the difference in measured periods between the two trials. The chamber air is at standard atmospheric pressure and 21°C.",
+   q:["A pendulum bob hangs from a fixed point by a string.","The bob is released from a small initial angle in the first trial.","The bob is released from a larger initial angle in the second trial.","The pendulum swings along an arc in both trials.","The period for second trial is longer than the first trial.","The entire motion stays within the screen or within the drawn boundaries."]},
+  {id:"264_4", domain:"Mechanics", concept:"Moment of Inertia",
+   text:"Inside a 5-meter cubical observation room, a soft, non-uniform gel sphere with a mass of 1 kg and a radius of 0.1 meters is placed on a motorized glass turntable. The gel’s density is highest near the core and decreases smoothly toward the surface. When the turntable spins the sphere about its vertical axis at an angular speed of 11 rad/s, the sphere is deformed slightly by the centrifugal forces: its equatorial region bulges a bit while the polar regions flatten, making the sphere become mildly oblate. This deformation causes a small change in the sphere’s moment of inertia over about 13 seconds. The surface of the sphere is marked with fine circular and longitudinal grid lines so that the gradual change in shape can be visually tracked and later analyzed.",
+   q:["A sphere is placed in the screen.","The sphere rotates around its vertical axis.","The sphere exhibits visible expansion of its outer layers over time, the equator bulges and the polar regions flatten.","The entire motion stays within the screen or within the drawn boundaries."]},
+  {id:"25027_7", domain:"Electromagnetism", concept:"Magnetic Flux",
+   text:"Inside a transparent rectangular enclosure, a uniform magnetic field of magnitude 0.4 tesla fills the interior and points vertically upward. At the center of the enclosure, a rigid circular conducting loop of radius 0.25 meters is mounted on a horizontal axle passing through its diameter, allowing the loop to rotate freely. The loop is initially oriented so that its surface normal is aligned with the magnetic field. At time t = 0, the loop begins to rotate at a constant angular speed of 1.0 rad/s. As the loop rotates, the angle between the magnetic field and the loop’s area vector changes continuously, causing the magnetic flux through the loop to vary smoothly and periodically according to Φ = B A cos(θ). An on-screen indicator shows the instantaneous loop orientation, while a flux meter display plots the magnetic flux versus time over several seconds. The enclosure is maintained at standard atmospheric pressure and 21°C.",
+   q:["A circular loop is placed inside a region with a uniform magnetic field.","It rotates around its diameter axis, perpendicular to the magnetic field.","A display shows the magnetic flux changing over time.","The flux reaches maximum and minimum values periodically.","The entire motion stays within the screen or within the drawn boundaries."]},
+  {id:"25005_4", domain:"Optics", concept:"Polarization",
+   text:"Inside a 2-meter-high rectangular chamber, a laser emits a linearly polarized beam horizontally across the chamber. At the center, a half-wave plate is mounted on a motorized rotation stage. Over 8 seconds, the wave plate rotates steadily by 90°, causing the plane of polarization of the outgoing beam to rotate accordingly. A fixed analyzer in front of a light sensor on the far wall converts the polarization change into a measurable intensity variation, which rises and falls smoothly as the wave plate turns. The chamber air is at standard pressure and held at 21°C.",
+   q:["A laser beam travels across the chamber.","A wave plate is placed in the beam path.","The wave plate rotates during the sequence.","The detected light intensity changes over time.","The entire motion stays within the screen or within the drawn boundaries."]},
+  {id:"83_4", domain:"Fluid Mechanics", concept:"Fluid Dynamics",
+   text:"A rectangular, stainless steel tank with dimensions 2 meters by 1 meter and a height of 0.6 meters is filled with water to a depth of 0.5 meters. A copper disc with a radius of 0.25 meters and a mass of 2 kg is rotating at 150 RPM, 0.15 meters below the surface. The room is equipped with an air conditioning unit, maintaining a temperature of 18°C. The disc's motion causes radial waves with a peak amplitude of 6 centimeters and a wavelength of 0.5 meters. The water has a surface tension of 0.075 N/m, and the tank's reflective surfaces enhance wave visualization.",
+   q:["An object(disk) is rotating in the tank.","There have radial waves that spread across the tank.","The radial waves have visible peak amplitudes.","The entire motion stays within the screen or within the drawn boundaries."]},
+  {id:"25021_0", domain:"Thermodynamics", concept:"Heat",
+   text:"Inside a transparent insulated box, a 0.30 kg aluminum block initially at 80°C is gently placed onto a 0.50 kg copper block initially at 20°C. The two blocks touch over a flat contact surface, and the surrounding air is kept at 21°C but has minimal influence due to insulation. Heat flows from the hotter aluminum to the cooler copper, causing the aluminum temperature to decrease and the copper temperature to increase. A pair of large digital thermometers attached to the blocks shows the two temperature readings approaching one another over about 60 seconds, eventually meeting at a common equilibrium temperature. A simple on-screen heat-flow arrow between the blocks shrinks as the temperature difference decreases, making the heat transfer process easy to visualize.",
+   q:["Two solid blocks are placed in contact inside the screen.","The blocks start at noticeably different temperatures.","Temperature readouts change over time for both blocks.","Heat flows from the hotter block to the cooler block.","The two temperatures converge to the same final value.","The entire motion stays within the screen or within the drawn boundaries."]}
+];
+(function(){
+  function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+  var g = document.getElementById('gallery');
+  g.innerHTML = EXAMPLES.map(function(e){
+    return '<div class="ex"><video muted loop playsinline controls preload="none" poster="videos/video_' + e.id + '.jpg" src="videos/video_' + e.id + '.mp4"></video>' +
+      '<div class="body"><div class="tag">' + e.domain + ' · ' + e.concept + '</div>' +
+      '<div class="scn">' + esc(e.text) + '</div>' +
+      '<details><summary>Scenario and ' + e.q.length + ' verification questions</summary><ol>' +
+      e.q.map(function(q){ return '<li>' + esc(q) + '</li>'; }).join('') + '</ol></details></div></div>';
+  }).join('');
+  g.querySelectorAll('details').forEach(function(d){
+    d.addEventListener('toggle', function(){ d.closest('.ex').classList.toggle('open', d.open); });
+  });
+  if ('IntersectionObserver' in window){
+    var io = new IntersectionObserver(function(es){
+      es.forEach(function(x){
+        if (x.isIntersecting){ var p = x.target.play(); if (p && p.catch) p.catch(function(){}); }
+        else x.target.pause();
       });
-    }, { rootMargin: "-35% 0px -55% 0px", threshold: 0.01 });
-    sections.forEach(s => navIO.observe(s));
+    }, {threshold: 0.5});
+    g.querySelectorAll('video').forEach(function(v){ io.observe(v); });
+  }
+})();
 
-    // back-to-top
-    const topBtn = $("#topBtn");
-    function updateTopBtn(){
-      const y = window.scrollY || document.documentElement.scrollTop;
-      topBtn.classList.toggle("show", y > 600);
-    }
-    window.addEventListener("scroll", updateTopBtn, { passive:true });
-    updateTopBtn();
-    topBtn.addEventListener("click", () => window.scrollTo({ top:0, behavior:"smooth" }));
-
-    // copy bibtex
-    const toast = $("#toast");
-    let toastTimer = null;
-    function showToast(msg="Copied!"){
-      toast.textContent = msg;
-      toast.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toast.classList.remove("show"), 1400);
-    }
-    $("#copyBtn").addEventListener("click", async () => {
-      const text = $("#bibtex").textContent;
-      try{
-        await navigator.clipboard.writeText(text);
-        showToast("BibTeX copied");
-      }catch(err){
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-        showToast("BibTeX copied");
-      }
-    });
-
-    // Sort benchmark rows by data-score (Pass@8) desc, then fill rank numbers.
-    function sortBenchmarkByScoreDesc(){
-      const tbody = document.querySelector("#benchmark tbody");
-      if (!tbody) return;
-
-      const rows = Array.from(tbody.querySelectorAll("tr[data-score]"));
-      rows.sort((a, b) => {
-        const sa = parseFloat(a.getAttribute("data-score") || "0");
-        const sb = parseFloat(b.getAttribute("data-score") || "0");
-        return sb - sa; // desc
-      });
-
-      rows.forEach((r, idx) => {
-        tbody.appendChild(r);
-        const rankEl = r.querySelector(".rank");
-        if (rankEl) rankEl.textContent = String(idx + 1);
-      });
-    }
-
-    // bars: normalize to max=100 (treat as percentage)
-    function initBars(){
-      const rows = $$("tbody tr[data-score]");
-      const max = 100;
-      rows.forEach(r => {
-        const s = parseFloat(r.getAttribute("data-score") || "0");
-        const pct = Math.max(0, Math.min(100, (s / max) * 100));
-        const span = r.querySelector(".bar > span");
-        if (span) span.style.width = pct.toFixed(1) + "%";
-      });
-    }
-
-    sortBenchmarkByScoreDesc();
-    initBars();
-
-    // optional: anchor offset for sticky header
-    function offsetAnchorScroll(){
-      if (!location.hash) return;
-      const el = document.querySelector(location.hash);
-      if (!el) return;
-      const headerH = document.querySelector("header").offsetHeight || 0;
-      const y = el.getBoundingClientRect().top + window.scrollY - headerH - 18;
-      window.scrollTo({ top:y, behavior:"smooth" });
-    }
-    window.addEventListener("hashchange", offsetAnchorScroll);
-  </script>
+document.getElementById('copy').addEventListener('click', function(){
+  var b = this, t = document.getElementById('bib').innerText;
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){
+    b.textContent = 'Copied'; setTimeout(function(){ b.textContent = 'Copy'; }, 1500);
+  }).catch(function(){
+    var r = document.createRange(); r.selectNodeContents(document.getElementById('bib'));
+    var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+});
+</script>
 </body>
 </html>

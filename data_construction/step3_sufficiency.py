@@ -8,6 +8,7 @@ The LLMClient already handles server discovery, load balancing, rate limiting, a
 import asyncio
 from utils import LLMClient
 import os
+import pandas as pd
 import json
 import re
 from tqdm import tqdm
@@ -59,19 +60,46 @@ The output should be in JSON format with the following structure:
 
 """
 
-async def get_response(client, question, id, level, all_questions):
+# the 52 concepts (same order as step1/step2) and their domains
+TOPIC_DOMAIN = {}
+for _domain, _topics in {
+    'Mechanics': ['gravity', 'elastic force', 'Linear Motion', 'Curvilinear Motion', 'Circular Motion', 'Relative Motion',
+                  'Friction', 'Kinetic Energy', 'Potential Energy', 'Conservation of Mechanical Energy', 'Linear Momentum',
+                  'Impulse', 'Conservation of Momentum', 'Simple Pendulum', 'Spring Oscillator', 'Damped Oscillation',
+                  'Driven Oscillation', 'Resonance', 'Moment of Inertia', 'Angular Momentum', 'Torque', 'Rotational Motion',
+                  'Elastic Collision', 'Inelastic Collision'],
+    'Fluid_Mechanics': ['Fluid Dynamics', 'Fluid Statics'],
+    'Thermodynamics': ['Pressure', 'Temperature', 'Heat', 'Ideal Gas Law'],
+    'Electromagnetism': ['Coulomb\'s Law', 'Electric Field', 'Electric Potential', 'Gauss\'s Law', 'Electric Current',
+                         'Resistance', 'Ohm\'s Law', 'Capacitance', 'Inductance', 'Magnetic Field', 'Ampère\'s Law',
+                         'Magnetic Flux', 'Faraday\'s Law of Electromagnetic Induction', 'Lenz\'s Law', 'Self-Inductance',
+                         'Mutual Inductance'],
+    'Optics': ['Reflection of Light', 'Refraction of Light', 'Lens', 'Interference of Light', 'Diffraction of Light',
+               'Polarization'],
+}.items():
+    for _topic in _topics:
+        TOPIC_DOMAIN[_topic] = _domain
+
+def parse_vision_questions(all_questions):
+    """Parse the VisionQuestions column written by step2 (a JSON list, possibly inside ```json fences)."""
+    if type(all_questions) != str:
+        return all_questions
+    text = all_questions.strip()
+    fenced = extract_triple_single_quote_json(text)
+    if fenced:
+        text = fenced[0].strip()
+    try:
+        return json.loads(text)
+    except:
+        fixed = text.replace('\\(', '\\\\(').replace('\\)', '\\\\)')
+        return json.loads(fixed)
+
+async def get_response(client, question, id, level, all_questions, topic=None):
     if type(all_questions) == str and all_questions.strip() == 'no':
         return
     folder_id = int(id) // 2500
-    try:
-        if type(all_questions) == str:
-            vlm_questions = json.loads(all_questions)
-        else:
-            vlm_questions = all_questions
-    except:
-        fixed = all_questions.replace('\\(', '\\\\(').replace('\\)', '\\\\)')
-        vlm_questions = json.loads(fixed)
-    
+    vlm_questions = parse_vision_questions(all_questions)
+
     all_questions = ''
     for j in range(len(vlm_questions)):
         all_questions += f'{j+1}. {vlm_questions[j]["question"]}'
@@ -91,6 +119,8 @@ async def get_response(client, question, id, level, all_questions):
             "id": id,
             "question": question,
             "level": level,
+            "type": topic.replace(" ", "_") if topic else None,
+            "domain": TOPIC_DOMAIN.get(topic),
         })
         return
     responses = await client.process_all_inputs([messages], model=Model_name)
@@ -114,15 +144,22 @@ async def get_response(client, question, id, level, all_questions):
         print('error:', responses)
 
 async def main():
-    client = LLMClient(model=Model_name, timeout_seconds=10000, temperature=0.5)
-    with open("conversations_response_new_with_level_q.jsonl", 'r') as f:
-        for i, row in tqdm(enumerate(f)):
-            item = json.loads(row)
-            msg = item['messages']
+    # the client is only used when savejsonl is False (direct online calls)
+    client = None if savejsonl else LLMClient(model=Model_name, timeout_seconds=10000, temperature=0.5)
+    # input: plausible scenarios + verification questions written by step2_plausibility_and_vlm_question.py
+    id = 0
+    for topic in TOPIC_DOMAIN:
+        csv_path = f'generated/filtered_questions_{topic.replace(" ", "_")}.csv'
+        if not os.path.exists(csv_path):
+            print(f'missing: {csv_path}')
+            continue
+        df = pd.read_csv(csv_path)
+        for _, row in tqdm(df.iterrows(), total=len(df), desc=topic):
             try:
-                await get_response(client, msg[1]['content'].split('\n')[4], item['id'], item['Level'], item['vision_questions'])
-            except:
-                print('error:', i)
+                await get_response(client, row['Questions'], id, row['Level'], row['VisionQuestions'], topic)
+            except Exception as e:
+                print('error:', csv_path, id, e)
+            id += 1
     if savejsonl:
         with open("run.jsonl", "w", encoding="utf-8") as f:
             for item in json_arr:
@@ -154,6 +191,8 @@ def process_jsonl():
                     "question": item['question'],
                     "Level": level,
                     "vlm_questions": result,
+                    "type": item.get('type'),
+                    "domain": item.get('domain'),
                 }
                 with open(f'{json_folder}/video_{id}.json', 'w', encoding='utf-8') as f:
                     json.dump(save_json, f, indent = 4, ensure_ascii=False)

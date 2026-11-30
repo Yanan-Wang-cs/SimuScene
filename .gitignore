@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+# large data files are hosted on Hugging Face (see README)
+data/*.jsonl
+# pipeline outputs
+evaluation/human_modify/
+evaluation/video/
+evaluation/data/
+evaluation/result/valresult/
+evaluation/result/output/
+evaluation/simuscene_val_getcode.jsonl
+data_construction/logs/
+data_construction/video/
+data_construction/result/
+data_construction/run*.jsonl
+# human labels refer to videos that are not distributed
+evaluation/result/humanlabel.txt
+evaluation/result/old.txt

@@ -72,7 +72,7 @@ import numpy as np
 
 output_file = open("simuscene_val_getcode.jsonl", "w", encoding="utf-8")
 questions = []
-for json_file in os.listdir('human_modify/val/'):
+for json_file in sorted(os.listdir('human_modify/val/'), key=lambda n: int(n.split('_')[1].split('.')[0])):
     data = json.load(open(os.path.join('human_modify/val/', json_file), 'r', encoding='utf-8'))
     video_index = json_file.split('_')[1].replace('.json', '')
 

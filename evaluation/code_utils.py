@@ -1,4 +1,5 @@
 import ast
+import re
 import os
 import subprocess
 import tempfile
@@ -63,6 +64,63 @@ def sanitize_code(src: str) -> str:
     new_tree = transformer.visit(tree)
     ast.fix_missing_locations(new_tree)
     return ast.unparse(new_tree)  
+
+def extract_triple_single_quote_code(text):
+    # Regex pattern to match content inside ''' '''
+    pattern = r"```python\n(.*?)```"
+    matches = re.findall(pattern, text, re.DOTALL)
+    return matches
+
+def is_valid_python(code):
+    try:
+        ast.parse(code)
+        return True
+    except (SyntaxError, ValueError):
+        return False
+
+def extract_code(response):
+    """Return the candidate code blocks of a response.
+
+    1. ```python blocks (the usual format);
+    2. otherwise any other fenced block (```py, ```Python, bare ```) that parses as Python;
+    3. otherwise the whole response, if it parses as Python (the prompt asks the model to
+       output only the code, so an unfenced answer is valid).
+    """
+    blocks = extract_triple_single_quote_code(response)
+    if blocks:
+        return blocks
+    blocks = [b for b in re.findall(r"```[^\n`]*\n(.*?)```", response, re.DOTALL) if is_valid_python(b)]
+    if blocks:
+        return blocks
+    whole = response.strip()
+    if whole and is_valid_python(whole):
+        return [whole]
+    return []
+
+def main_code_block(response):
+    """The program that step2_execute_code.py would run for this response: thinking removed,
+    candidate blocks from extract_code(), longest one kept. None if there is no code."""
+    response = re.sub(r'<think>.*?</think>', '', response or '', flags=re.DOTALL)
+    blocks = extract_code(response)
+    return max(blocks, key=len) if blocks else None
+
+def is_rendered(path: str) -> bool:
+    """A video counts as rendered if a non-empty file was written."""
+    return os.path.isfile(path) and os.path.getsize(path) > 0
+
+def is_playable(path: str) -> bool:
+    """A video counts as playable if OpenCV can open it and decode at least one frame."""
+    if not is_rendered(path):
+        return False
+    import cv2
+    cap = cv2.VideoCapture(path)
+    try:
+        if not cap.isOpened():
+            return False
+        ok, frame = cap.read()
+        return bool(ok) and frame is not None
+    finally:
+        cap.release()
 
 def run_sanitized(code: str, save_path: str, video_name: str):
     clean_code = sanitize_code(code)

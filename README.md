@@ -1,264 +1,272 @@
-================================================================================
-SimuScene
-Training and Benchmarking Code Generation for Physics-Inspired Animations
-Text -> Code -> Video evaluation for Physics-Inspired Animations
-================================================================================
-[Paper](https://arxiv.org/abs/2602.10840) | [Code](https://github.com/Yanan-Wang-cs/SimuScene) | [Dataset](https://huggingface.co/datasets/yananwang-MBZUAI/SimuScene)
+# SimuScene
 
-SimuScene is a task, dataset, and benchmark that evaluates whether LLMs can
-generate executable Python code whose rendered animation is visually aligned
-with a natural-language physical-scenario description. The pipeline is:
+**Training and Benchmarking Code Generation for Physics-Inspired Animations**
 
-    scenario description  ->  LLM-generated Python code  ->  rendered MP4 video
-                          ->  VLM answers True/False verification questions
-                          ->  a response passes only if ALL questions are True.
+[Paper](https://arxiv.org/abs/2602.10840) · [Project page](https://yanan-wang-cs.github.io/SimuScene/) · [Dataset on Hugging Face](https://huggingface.co/datasets/yananwang-MBZUAI/SimuScene)
 
-The dataset covers 52 physics concepts across 5 domains (Mechanics,
-Electromagnetism, Optics, Fluid Mechanics, Thermodynamics), with a
-334-scenario human-verified test set and quality-controlled training data.
+SimuScene tests whether a language model can turn a written physical scenario into Python code whoserendered animation shows what the text describes.
 
 
---------------------------------------------------------------------------------
-1. REPOSITORY LAYOUT
---------------------------------------------------------------------------------
+| Scenarios | 7,659, each with 4–12 verification questions |
+|---|---|
+| Coverage | 52 concepts in 5 domains: Mechanics, Electromagnetism, Optics, Fluid Mechanics, Thermodynamics |
+| Test set | 334 scenarios, all checked and corrected by human annotators |
+| Training set | 7,325 scenarios: 3,000 for supervised fine-tuning (with 8,903 verified responses) and 4,325 for reinforcement learning |
 
-  data_construction/      Dataset construction pipeline
-    step1_scenarios_generation.py   GPT-4o: basic scenarios + conditions +
-                                    difficulty-controlled dynamic scenarios
-    step2_plausibility_and_vlm_question.py
-                                    GPT-4o: plausibility filter + generate
-                                    True/False visual verification questions
-    step3_sufficiency.py            DeepSeek-R1-0528: check that a question set
-                                    fully covers the described motion
-    utils.py                        LLMClient / LLMProcessor for a self-hosted
-                                    vLLM / SGLang cluster (OpenAI-compatible)
-    generated/                      Intermediate per-topic CSV artifacts
-                                    (basicquestions/, conditions/, questions/, ...)
+This repository contains the dataset files, the evaluation pipeline, and the pipeline used to construct
+the dataset. Training code (SFT, RL) is not part of this repository.
 
-  evaluation/             Benchmark evaluation pipeline
-    step1_gencode.py                Build code-generation prompts for the test set
-    step2_execute_code.py           Extract, sanitize, and execute generated code
-                                    (memory + timeout limits) to render MP4 videos
-    step3_vlmjudge.py               Qwen2.5-VL-72B-Instruct: answer verification
-                                    questions over each rendered video
-    step4_remove_empty.py           Housekeeping: delete empty output folders
-    step5_getresult.py              Compute E.R. / R.R. / P.R. / Acc.
-                                    (Avg@8 and Pass@8) + domain/topic breakdown
-    code_utils.py                   sanitize_code(): AST-based guard that strips
-                                    install/blocking calls before execution
-    utils.py                        Same LLMClient as data_construction/utils.py
-    result/                         Evaluation outputs
+## Contents
 
-  data/                   Released dataset (JSONL)
-    val.jsonl                       334 human-verified test scenarios
-    RL.jsonl                        4,325 RL training scenarios
-    SFT.jsonl                       SFT training data (with reasoning "think" traces)
-    README.md                       License (CC-BY-4.0)
+1. [Get the data](#1-get-the-data)
+2. [Data format](#2-data-format)
+3. [Evaluate a model](#3-evaluate-a-model)
+4. [Rebuild or extend the dataset](#4-rebuild-or-extend-the-dataset)
+5. [Repository layout](#5-repository-layout)
+6. [License and citation](#6-license-and-citation)
 
-  docs/                   Project web page (index.html + example videos)
+## 1. Get the data
 
-  SimuScene.pdf, SimuScene_Supplementary.pdf   Paper + supplementary
+The three files are hosted on Hugging Face. Download them into `data/`:
 
+```bash
+git clone https://github.com/Yanan-Wang-cs/SimuScene.git
+cd SimuScene
+pip install -U huggingface_hub
+huggingface-cli download yananwang-MBZUAI/SimuScene --repo-type dataset --local-dir data
+```
 
---------------------------------------------------------------------------------
-2. ENVIRONMENT INSTALLATION
---------------------------------------------------------------------------------
+| File | Rows | Size | Use |
+|---|---|---|---|
+| `data/val.jsonl` | 334 scenarios | 0.9 MB | Test set (human-verified). Use this for benchmarking. |
+| `data/SFT.jsonl` | 8,903 responses for 3,000 scenarios | 363 MB | Supervised fine-tuning: each row is a scenario with one response whose video passed verification. |
+| `data/RL.jsonl` | 4,325 scenarios | 12 MB | Reinforcement learning: scenarios and verification questions, no reference response. |
 
-Tested with Python 3.11.
+The three splits share no scenario. Each file is JSON Lines and can be read without any special tooling:
 
---- Quick install (recommended): use the bundled script ---
+```python
+import json
 
-  bash install.sh              # create a Python 3.11 venv in ./.venv (default)
-  bash install.sh --conda      # create a conda env named "simuscene" instead
-  bash install.sh --no-system  # skip the apt system packages (e.g. no sudo)
-  bash install.sh --help       # show usage
+with open("data/val.jsonl", encoding="utf-8") as f:
+    test = [json.loads(line) for line in f]
 
-install.sh installs the system packages (ffmpeg / libgl1 / libglib2.0-0),
-creates the environment, and installs all Python dependencies below. When it
-finishes it prints the activate command:
+item = test[0]
+print(item["domain"], item["type"])          # Mechanics Simple_Pendulum
+print(item["question"])                      # the scenario description
+for q in item["vlm_questions"]["vlm_questions"]:
+    print(q["index"], q["question"])         # the True/False verification questions
+```
 
-  venv:   source .venv/bin/activate
-  conda:  conda activate simuscene
+With the `datasets` library, load each file separately (the files have different columns):
 
---- Manual install (equivalent to what install.sh does) ---
+```python
+from datasets import load_dataset
 
-  # Option A: conda
-  conda create -n simuscene python=3.11 -y
-  conda activate simuscene
+test = load_dataset("yananwang-MBZUAI/SimuScene", data_files="val.jsonl", split="train")
+rl   = load_dataset("yananwang-MBZUAI/SimuScene", data_files="RL.jsonl",  split="train")
+sft  = load_dataset("yananwang-MBZUAI/SimuScene", data_files="SFT.jsonl", split="train")
+```
 
-  # Option B: venv
-  python3.11 -m venv .venv
-  source .venv/bin/activate
+## 2. Data format
 
-Install Python packages:
+One row of `val.jsonl` (shortened):
 
-  pip install --upgrade pip
-  pip install \
-      openai \
-      pandas \
-      numpy \
-      tqdm \
-      opencv-python \
-      psutil \
-      pillow \
-      datasets \
-      qwen-vl-utils
+```json
+{
+  "data_index": 25018,
+  "domain": "Mechanics",
+  "type": "Simple_Pendulum",
+  "Level": 2,
+  "question": "Inside a transparent 2.5-meter-tall chamber, a simple pendulum with a light string of length 1.2 meters and a bob of mass 0.25 kg is used to compare small and larger swing angles. First, the bob is released from rest at a 10° angle ... Next, the bob is released from rest at a 45° angle ...",
+  "vlm_questions": {
+    "enableAnnotator": "Yes",
+    "summarize": "A pendulum is tested at a small angle and a larger angle; the larger-angle swing has a longer period ...",
+    "vlm_questions": [
+      {"index": "1", "question": "A pendulum bob hangs from a fixed point by a string."},
+      {"index": "2", "question": "The bob is released from a small initial angle in the first trial."},
+      {"index": "3", "question": "The bob is released from a larger initial angle in the second trial."},
+      {"index": "4", "question": "The pendulum swings along an arc in both trials."},
+      {"index": "5", "question": "The period for second trial is longer than the first trial."},
+      {"index": "6", "question": "The entire motion stays within the screen or within the drawn boundaries."}
+    ]
+  },
+  "prompt": "Inside a transparent 2.5-meter-tall chamber, ... \n\nYou are to construct Python code that simulates the described physical phenomenon or motion. Use numpy for numerical calculations and opencv for frame-by-frame rendering/visualization. ..."
+}
+```
 
-System package for code execution / video rendering:
+| Field | Meaning |
+|---|---|
+| `data_index` | Scenario id. In `SFT.jsonl` it is `<scenario id>_<response id>`, because one scenario can have up to 8 verified responses. |
+| `domain` | `Mechanics`, `Electromagnetism`, `Optics`, `Fluid_Mechanics` or `Thermodynamics`. |
+| `type` | One of the 52 concepts, e.g. `Simple_Pendulum`, `Magnetic_Flux`, `Lens`. |
+| `Level` | Number of extra conditions (1–3) added to the basic scenario when it was generated. It adds variety; it is not a difficulty rating. |
+| `question` | The scenario description. **This is the input for benchmarking.** |
+| `vlm_questions.vlm_questions` | The verification questions. A video is correct only if every one is true. |
+| `vlm_questions.summarize` | One-sentence summary of the scenario written by the question reviewer. |
+| `vlm_questions.enableAnnotator` | Result of the question-sufficiency check; always `"Yes"` in the released files. |
+| `prompt` | The scenario wrapped in a short, varied instruction. It is the model input used for training (SFT and RL) and for evaluating the fine-tuned models. |
+| `think` (`SFT.jsonl` only) | The target response: a `<think>…</think>` reasoning trace followed by the Python program. |
 
-  # OpenCV (cv2) needs a video backend + basic graphics libs on headless servers.
-  # Debian/Ubuntu:
-  sudo apt-get update && sudo apt-get install -y ffmpeg libgl1 libglib2.0-0
+Which field to feed to a model:
 
-Notes:
-  - Generated code is executed as untrusted subprocesses. code_utils.sanitize_code
-    removes install / interactive-blocking calls, and step2_execute_code enforces a
-    memory cap (~3.5 GB) and a 300 s timeout per script, and disables pip installs.
-    Still, run evaluation inside an isolated / sandboxed environment.
+- **Benchmarking an off-the-shelf model**: use `question` with the detailed code-generation prompt in
+  `evaluation/step1_gencode.py`. This is the setting of the main benchmark table in the paper.
+- **Fine-tuning**: use `prompt` as the input and, for SFT, `think` as the target.
+- **Evaluating a model fine-tuned on this data**: use `prompt`.
 
+## 3. Evaluate a model
 
---------------------------------------------------------------------------------
-3. MODEL BACKENDS (required before running)
---------------------------------------------------------------------------------
+### Setup
 
-The pipeline uses two kinds of inference backends:
+```bash
+bash install.sh               # Python 3.11 venv in ./.venv; add --conda for a conda env, --no-system to skip apt packages
+source .venv/bin/activate
+```
 
-(a) OpenAI API  -- used by data_construction step1 and step2 (model: gpt-4o).
-    Set your key (the committed api_key="xx" is a placeholder):
+The script installs `ffmpeg`, `libgl1`, `libglib2.0-0` (needed by OpenCV) and the Python packages
+`openai pandas numpy tqdm opencv-python psutil pillow datasets qwen-vl-utils`.
 
-        export OPENAI_API_KEY="sk-..."
+Generated programs are untrusted code. Step 2 strips package-install and blocking GUI calls, and limits
+each program to 3.5 GB of memory and 300 seconds, but you should still run it in a sandbox or container.
 
-    and replace the placeholder in:
-        data_construction/step1_scenarios_generation.py
-        data_construction/step2_plausibility_and_vlm_question.py
+### Steps
 
-(b) Self-hosted vLLM / SGLang cluster -- used by:
-        data_construction/step3_sufficiency.py   -> DeepSeek-R1-0528
-        evaluation/step3_vlmjudge.py             -> Qwen2.5-VL-72B-Instruct
+Run everything from `evaluation/`. `<MODEL>` is any name you choose for the model under test.
 
-    utils.LLMClient talks to these servers over the OpenAI-compatible API and
-    discovers endpoints from JSON registry files it expects under:
+**Step 0 — unpack the test set**
 
-        <utils.py dir>/server_status/server_instances_complete_<backend>_<model>_*.json
+```bash
+cd evaluation
+python step0_prepare_val.py          # writes human_modify/val/video_<data_index>.json
+```
 
-    Each entry lists {"model", "ip", "port", "backend"}. Stand up your own
-    vLLM/SGLang servers for the two models above and write a matching
-    registry file, or adapt get_server_ips() in utils.py to your setup.
+**Step 1 — build the prompts**
 
-    The batch driver call_local_llm_process_file.py (referenced by
-    step3_vlmjudge.py's printed command) is part of your local serving infra
-    and is NOT included here; it turns a *_vlm_*.jsonl request file into a
-    *_responses.jsonl file using the served model.
+```bash
+python step1_gencode.py              # writes simuscene_val_getcode.jsonl
+```
 
+Each line holds `messages` (system and user prompt) and `video_index`. Send every prompt to your model
+**8 times** and save the answers as `evaluation/data/simuphy_genvideo_trained_responses8_<MODEL>.jsonl`,
+one line per scenario:
 
---------------------------------------------------------------------------------
-4. DATA CONSTRUCTION PIPELINE
---------------------------------------------------------------------------------
+```json
+{"video_index": 25018, "responses": ["<response 1>", "<response 2>", "...", "<response 8>"]}
+```
 
-Run from inside data_construction/.
+A response is the raw model output. Reasoning inside `<think>…</think>` is removed automatically, and the
+program is taken from the longest ```` ```python ```` block.
 
-  Step 1 - Generate scenarios (GPT-4o)
-      python step1_scenarios_generation.py
-    Produces, per topic:
-      generated/basicquestions/<Topic>.csv   basic visualizable problems
-      generated/conditions/<Topic>.csv        extra visualizable conditions
-      generated/questions/questions_<Topic>.csv
-                                               dynamic scenarios (Questions, Level),
-                                               where Level = number of conditions
-                                               (difficulty).
+**Step 2 — run the programs and render the videos**
 
-  Step 2 - Plausibility filter + verification questions (GPT-4o)
-      python step2_plausibility_and_vlm_question.py
-    Reads the dynamic scenarios and, for each plausible one, generates a set of
-    True/False visual verification questions, writing:
-      generated/filtered_questions_<i>.csv     columns: Questions, Level,
-                                               VisionQuestions (JSON list)
-    Implausible scenarios (model returns "no" / empty) are dropped.
+```bash
+python step2_execute_code.py --process_batch <MODEL>
+```
 
-  Step 3 - Question sufficiency review (DeepSeek-R1-0528)
-      python step3_sufficiency.py main            # build run.jsonl (prompts)
-      # -> run run.jsonl through your local DeepSeek server (batch driver)
-      #    to obtain run_responses.jsonl
-      python step3_sufficiency.py process_jsonl   # parse responses -> per-video JSON
-    Keeps only scenarios whose questions sufficiently cover the described motion
-    (enableAnnotator = "Yes"); insufficient sets are routed back for regeneration.
+Videos are written to `video/save_video/<MODEL>/video_<id>/video_<id>_<k>.mp4`, the executed scripts to
+`video/code/<MODEL>/`, and logs to `video/log/`.
 
-  Together, step2 + step3 reduce the raw generated scenarios down to the final
-  validated set (~7,659 scenarios) used for the released splits in data/.
+**Step 3 — judge the videos**
 
-  NOTE: intermediate CSV/JSONL artifacts are large and are meant to be
-  regenerated locally; some hard-coded input/output paths and filename
-  conventions (per-topic vs per-index) may need to be adjusted to your own
-  directory layout.
+The paper uses GPT-5 Mini as the judge, through an OpenAI-compatible API:
 
+```bash
+export OPENAI_API_KEY=sk-...         # optionally OPENAI_API_URL=<.../v1/chat/completions>
+python step3_vlmjudge_api.py --video_dir video/save_video/<MODEL> --model gpt-5-mini \
+    --output data/simuphy_vlm_<MODEL>_responses.jsonl --workers 8
+python step3_vlmjudge.py --process process_jsonl --model <MODEL>
+```
 
---------------------------------------------------------------------------------
-5. EVALUATION PIPELINE
---------------------------------------------------------------------------------
+Each video is sampled at 5 fps (at most 50 frames, the first and last always included, long side 768 px)
+and the frames are sent with the judge prompt in `judge_prompt.py`. The first command can be re-run to
+resume or to retry failed requests. The second command parses the answers into
+`result/valresult/<MODEL>/`.
 
-Run from inside evaluation/. The test-set scenario JSONs are expected under
-human_modify/val/video_<i>.json (regenerated from data/val.jsonl).
+**Step 4 — compute the metrics**
 
-  Step 1 - Build code-generation prompts
-      python step1_gencode.py
-    Produces simuscene_val_getcode.jsonl (system + user prompt per test scenario).
-    Run this file through the LLM under test to obtain 8 responses per scenario,
-    saved as:
-      ../data/simuphy_genvideo_trained_responses8_<MODEL>.jsonl
-    (each line: {"video_index", "responses": [ ... 8 code strings ... ]})
+```bash
+python step5_getresult.py <MODEL>    # prints the scores and writes result/output/<MODEL>.txt
+```
 
-  Step 2 - Execute code -> render videos
-      python step2_execute_code.py --process_batch <MODEL>
-    Extracts the Python code from each response, sanitizes it, and runs it with
-    memory/timeout limits, saving:
-      save_video/<MODEL>/video_<id>/video_<id>_<k>.mp4
-      code/<MODEL>/...          (the executed scripts)
-      log/code_running_<MODEL>.txt, log/code_error_<MODEL>.txt
+### Metrics
 
-  Step 3 - VLM verification (Qwen2.5-VL-72B-Instruct)
-      python step3_vlmjudge.py --process main --model <MODEL>
-      # -> run data/simuphy_vlm_<MODEL>.jsonl through the local Qwen2.5-VL server
-      #    (batch driver) to obtain data/simuphy_vlm_<MODEL>_responses.jsonl
-      python step3_vlmjudge.py --process process_jsonl --model <MODEL>
-    Writes per-video judgments to:
-      result/valresult/<MODEL>/batch_0/video_<id>/...
+All four metrics are reported as **Avg@8** (over all 334 × 8 responses) and **Pass@8** (a scenario counts
+if at least one of its 8 responses qualifies). They are nested: E.R. ≥ R.R. ≥ P.R. ≥ Acc.
 
-  Step 4 - (optional) clean empty folders
-      python step4_remove_empty.py
+| Metric | A response counts if |
+|---|---|
+| E.R. (executable rate) | a syntactically valid Python program was extracted and launched |
+| R.R. (render rate) | it also wrote a non-empty video file |
+| P.R. (playable rate) | the video can also be decoded |
+| Acc. (accuracy, primary metric) | the judge also answered every verification question as true |
 
-  Step 5 - Compute metrics
-      # edit the count_arr list at the bottom to include your <MODEL> names
-      python step5_getresult.py
-    Writes result/output/<MODEL>.txt with, for both Avg@8 and Pass@8:
-      Executable Rate (E.R.), Render Rate (R.R.), Playable Rate (P.R.),
-      Accuracy (Acc., passes all verification questions)
-    plus per-domain and per-topic breakdowns. Metrics are normalized by
-    334 (scenarios) and 334*8 (responses).
+The output file also lists accuracy per domain and the number of solved scenarios per concept.
 
+### Other judges and files
 
---------------------------------------------------------------------------------
-6. DATASET FILE FORMAT (data/*.jsonl)
---------------------------------------------------------------------------------
+| File | Purpose |
+|---|---|
+| `step3_vlmjudge.py --process main` | Builds judge requests for a self-hosted Qwen2.5-VL-72B-Instruct server (the judge used to label the training data). It relies on the cluster client in `utils.py`, which expects your own vLLM/SGLang servers; the batch driver that sends the requests is not included. |
+| `step3_llmjudge_api.py` | Text-only baseline judge that reads the code without running it (the "LLM-as-judge" comparison in the paper). |
+| `step4_remove_empty.py` | Optional: removes empty output folders. |
 
-  val.jsonl / RL.jsonl fields:
-    data_index    scenario id
-    question      the physical-scenario description
-    Level         difficulty (number of added conditions)
-    vlm_questions {enableAnnotator, summarize, vlm_questions:[{index,question,weight}]}
-    prompt        scenario text used as the code-generation input
-    type          fine-grained concept (e.g. Simple_Pendulum)
-    domain        one of Mechanics / Electromagnetism / Optics /
-                  Fluid_Mechanics / Thermodynamics
+## 4. Rebuild or extend the dataset
 
-  SFT.jsonl: same fields plus
-    think         the reasoning trace + code response used for supervised fine-tuning
+The construction pipeline is in `data_construction/`. Steps 1 and 2 call GPT-4o through the OpenAI API
+(`export OPENAI_API_KEY=sk-...`); step 3 uses DeepSeek-R1-0528.
 
-  Counts: val = 334, RL = 4,325. Every test scenario has 4-12 verification
-  questions (most commonly 6-10).
+```bash
+cd data_construction
+python step1_scenarios_generation.py              # basic scenarios + conditions -> dynamic scenarios
+python step2_plausibility_and_vlm_question.py     # plausibility filter + verification questions
+python step3_sufficiency.py main                  # writes run.jsonl: one sufficiency-check request per scenario
+#   send run.jsonl to DeepSeek-R1-0528 and save the answers as run_responses.jsonl
+python step3_sufficiency.py process_jsonl         # writes result/verify/batch_<b>/video_<id>/video_<id>.json
+```
 
+| Step | Output |
+|---|---|
+| 1 | `generated/basicquestions/<Topic>.csv`, `generated/conditions/<Topic>.csv`, `generated/questions/questions_<Topic>.csv` (columns `Questions`, `Level`) |
+| 2 | `generated/filtered_questions_<Topic>.csv` (adds `VisionQuestions`); scenarios judged implausible are dropped |
+| 3 | one JSON per scenario with `question`, `Level`, `vlm_questions`, `type`, `domain`; keep those with `enableAnnotator == "Yes"` |
 
---------------------------------------------------------------------------------
-7. LICENSE
---------------------------------------------------------------------------------
+The basic scenarios, conditions and dynamic scenarios generated for the paper are included under
+`data_construction/generated/`, so steps 2 and 3 can be run without repeating step 1. To add a concept,
+append it to the `topic` list in steps 1 and 2 and to `TOPIC_DOMAIN` in step 3.
 
-Dataset: CC-BY-4.0 (see data/README.md).
+Question sets that failed the sufficiency check were revised or regenerated by hand, and the 334 test
+scenarios were then verified by human annotators; these manual steps are not scripted.
+
+## 5. Repository layout
+
+```
+data/                    dataset files (downloaded from Hugging Face)
+evaluation/              benchmark pipeline (section 3)
+  step0_prepare_val.py     split val.jsonl into per-scenario files
+  step1_gencode.py         code-generation prompts
+  step2_execute_code.py    sandboxed execution and rendering
+  step3_vlmjudge_api.py    VLM judge through an OpenAI-compatible API
+  step3_vlmjudge.py        self-hosted Qwen2.5-VL judge; parsing of judge answers
+  step3_llmjudge_api.py    text-only judge baseline
+  step5_getresult.py       metrics
+  judge_prompt.py          judge prompts
+  code_utils.py            code extraction and sanitizing
+data_construction/       dataset construction pipeline (section 4)
+docs/                    project page
+```
+
+## 6. License and citation
+
+The dataset is released under CC BY 4.0.
+
+```bibtex
+@misc{simuscene2026,
+  title         = {Training and Benchmarking Code Generation for Physics-Inspired Animations},
+  author        = {Yanan Wang and Renxi Wang and Yongxin Wang and Xuezhi Liang and Fajri Koto and Timothy Baldwin and Xiaodan Liang and Haonan Li},
+  year          = {2026},
+  eprint        = {2602.10840},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.LG},
+  url           = {https://arxiv.org/abs/2602.10840}
+}
+```

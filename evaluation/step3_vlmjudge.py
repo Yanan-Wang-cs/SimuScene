@@ -1,11 +1,14 @@
-from utils import LLMClient
-import asyncio  
+from code_utils import is_playable
+import asyncio
 import json
 import os
 import re
+import shutil
+import time
 from tqdm import tqdm
 import cv2
 import argparse
+from judge_prompt import prompt7
 
 def clean_response(text):
     # Remove <think> tags and their content
@@ -31,49 +34,12 @@ args = parser.parse_args()
 savejsonl = True
 json_arr = []
 
+# rendered videos written by step2_execute_code.py
+SAVE_VIDEO_DIR = 'video/save_video'
+
 test_model = args.model
 prompt_index = 7
 # Simple usage
-def prompt7(questions):
-    return f"""You are given a video and several visual verification questions. Your task is to judge each question as true or false based only on what can be seen or reasonably inferred from the video. If the visual evidence is insufficient to confirm the statement, or if the statement directly contradicts the video, answer "false".
-
-Visual reasoning guidelines:
-
-1. Perspective changes: Objects can look different from different angles. For example, a circular path may look curved, straight, or wavy depending on the viewpoint, and a cylinder may look like a circle from the top view or a rectangle from the side view.
-
-2. Simplified or symbolic drawings: The video may use simple shapes or colors to represent real objects. If the motion or layout still matches the description, treat it as true.
-
-3. Container boundaries: If no container is drawn, assume that the video frame is the boundary. If a container is shown, treat it as see-through only if the interior is visible. If something is not visible, do not assume that it is inside the container.
-
-4. Shape and motion: Focus on shape and motion, and ignore assumptions about material, weight, texture, or color. If the described motion does not match the video, such as "slides down" versus actually moving up, answer false.
-
-5. Occlusion: If something is partly hidden, use nearby visual cues to infer how it is moving or positioned.
-
-Input:
-
-- Questions: {questions}
-
-Output format:
-
-Return a JSON list of objects. Do not include conversational filler or Markdown formatting tags. Each object should contain the following fields:
-
-- "index": The question index.
-- "question": The full question text.
-- "analysis": A concise step-by-step breakdown of what was observed versus what the question claims.
-- "result": "true" if visually confirmed, and "false" if contradicted or if the evidence is insufficient.
-
-Example format:
-
-[
-  {{
-    "index": "1",
-    "question": "The ball rolls along the circular path.",
-    "analysis": "The red sphere moves in a consistent arc that completes a 360-degree loop.",
-    "result": "true"
-  }}
-]
-"""
-
 def get_size_opencv(path: str) -> tuple[int, int]:
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
@@ -87,7 +53,7 @@ def resize_to_constraints(W, H, max_area=280*480, divisor=28):
     aspect_ratio = W / H
     candidates = []
 
-    # 遍历满足条件的所有可能的尺寸
+    # enumerate all sizes that satisfy the constraints
     for target_h in range(divisor, 2048, divisor):
         target_w = int(target_h * aspect_ratio)
         if target_w <= 0:
@@ -99,11 +65,13 @@ def resize_to_constraints(W, H, max_area=280*480, divisor=28):
     if not candidates:
         raise ValueError("No valid size found under constraints.")
 
-    # 选面积最大的那一组
+    # keep the candidate with the largest area
     _, final_w, final_h = max(candidates, key=lambda x: x[0])
     return final_w, final_h
 
 async def main():
+    # imported here so that "--process process_jsonl" works without the cluster client dependencies
+    from utils import LLMClient
     valid_question_num = 0
     Model_name = "Qwen/Qwen2.5-VL-72B-Instruct"
     index = 0
@@ -112,7 +80,7 @@ async def main():
     for i in range(0, 25035, 1):
         folder_id = 0
         json_path = f'human_modify/val/video_{i}.json'
-        video_folder = f'video/save_video/{test_model}/video_{i}'
+        video_folder = f'{SAVE_VIDEO_DIR}/{test_model}/video_{i}'
         if not os.path.exists(json_path) or not os.path.exists(video_folder):
             continue
         try:
@@ -131,19 +99,21 @@ async def main():
                 continue
             valid_question_num += 1
             all_questions = ''
-            all_weight= []
-            try:
-                for vlmindex in range(len(after_verify['vlm_questions'])):
-                    subquestion = after_verify['vlm_questions'][vlmindex]['question']
-                    all_questions += f'{vlmindex+1}. {subquestion}\n'
-                    all_weight.append(after_verify['vlm_questions'][vlmindex]['weight'])
-            except:
-                print(json_path)
+            for vlmindex in range(len(after_verify['vlm_questions'])):
+                subquestion = after_verify['vlm_questions'][vlmindex]['question']
+                all_questions += f'{vlmindex+1}. {subquestion}\n'
 
-            
             for video_name in os.listdir(video_folder):
-                new_width, new_height = get_size_opencv(f'{video_folder}/{video_name}')
-                new_width, new_height = resize_to_constraints(new_width, new_height)
+                # only playable videos are judged (same criterion as P.R. in step5_getresult.py);
+                # an unreadable video only skips itself, not the other videos of this scenario
+                if not is_playable(f'{video_folder}/{video_name}'):
+                    continue
+                try:
+                    new_width, new_height = get_size_opencv(f'{video_folder}/{video_name}')
+                    new_width, new_height = resize_to_constraints(new_width, new_height)
+                except Exception as e:
+                    print('video error:', f'{video_folder}/{video_name}', e)
+                    continue
                 input_message = prompt7(all_questions)
                 messages = [
                     {
@@ -180,6 +150,7 @@ async def main():
         except Exception as e:
             print('error:', json_path, e)
     if savejsonl:
+        os.makedirs("data", exist_ok=True)
         with open(f"data/simuphy_vlm_{test_model}.jsonl", "w", encoding="utf-8") as f:
             for item in json_arr:
                 f.write(json.dumps(item, ensure_ascii=False) + "\n")
@@ -196,6 +167,12 @@ def process_jsonl():
     process_num = 0
     null_num = 0
     batch_index = 0
+    # move judgments left over from an earlier run of this model aside so step5 only sees this run
+    result_root = f'result/valresult/{test_model}'
+    if os.path.exists(result_root):
+        backup = f'{result_root}.bak_{time.strftime("%Y%m%d_%H%M%S")}'
+        print(f'moving previous judgments: {result_root} -> {backup}')
+        shutil.move(result_root, backup)
     with open(f"data/simuphy_vlm_{test_model}_responses.jsonl", "r", encoding="utf-8") as f:
         for i, row in tqdm(enumerate(f)):
             item = json.loads(row)

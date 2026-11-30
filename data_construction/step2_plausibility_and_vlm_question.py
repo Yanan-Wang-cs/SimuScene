@@ -5,7 +5,7 @@ import os
 import tqdm
 # Initialize OpenAI client
 client = OpenAI(
-    api_key="xx"
+    api_key=os.environ.get("OPENAI_API_KEY")
 )
 
 def clean_response(text):
@@ -42,7 +42,13 @@ def get_model_response(model, content, index):
 def main():
     topic = ['gravity', 'elastic force','Linear Motion','Curvilinear Motion','Circular Motion','Relative Motion','Friction','Kinetic Energy','Potential Energy','Conservation of Mechanical Energy','Linear Momentum','Impulse','Conservation of Momentum','Simple Pendulum','Spring Oscillator','Damped Oscillation','Driven Oscillation','Resonance','Moment of Inertia','Angular Momentum','Torque','Rotational Motion','Pressure','Fluid Dynamics','Fluid Statics','Elastic Collision','Inelastic Collision','Temperature','Heat','Ideal Gas Law','Coulomb\'s Law','Electric Field','Electric Potential','Gauss\'s Law','Electric Current','Resistance','Ohm\'s Law','Capacitance','Inductance','Magnetic Field','Ampère\'s Law','Magnetic Flux','Faraday\'s Law of Electromagnetic Induction','Lenz\'s Law','Self-Inductance','Mutual Inductance','Reflection of Light','Refraction of Light','Lens','Interference of Light','Diffraction of Light','Polarization']
     for i in range(len(topic)):
-        question_list = pd.read_csv(f'generated/questions_{i}.csv')
+        # dynamic scenarios written by step1_scenarios_generation.py
+        topic_name = topic[i].replace(" ", "_")
+        input_path = f'generated/questions/questions_{topic_name}.csv'
+        if not os.path.exists(input_path):
+            print(f'missing: {input_path}')
+            continue
+        question_list = pd.read_csv(input_path)
         questions = question_list["Questions"].tolist()
         levels = question_list["Level"].tolist()
         # Read interactions from CSV
@@ -75,7 +81,7 @@ Instructions:
    - Triggered events or sensors.
    - Boundary conditions.
    - Visual clarity or layout.
-4. Avoid abstract, subjective, or inferred content. Avoid time-related questions, such as speed, acceleration, and distance. Do not guess details that are not in the description.
+4. Avoid abstract, subjective, or inferred content. Avoid questions about exact time-related values, such as numeric speed, acceleration, and distance. Do not guess details that are not in the description.
 5. Do not reference Python code. Focus only on what the video is supposed to show.
 6. Do not focus on unrelated appearance questions, such as whether a plane is yellow or a ball is steel.
 7. Do not focus on text displayed in the video, such as whether the ball's weight matches a label or whether the video shows a length value.
@@ -118,14 +124,16 @@ Return only "no" or the JSON list.
                 index, model, content_return, response = get_model_response(model, content, i)
                 response_str = str(response)
 
-                if len(response_str) < 10 or "no" in response_str.lower():
+                # implausible scenarios are answered with exactly "no" (or nothing on API error);
+                # a substring test would also drop valid JSON containing "not", "normal", ...
+                if len(response_str) < 10 or response_str.strip().strip('."\'').lower() == "no":
                     continue
                 else:
                     vision_questions = response.replace("Yes.", "")
                     questions_save.extend([
                         [questions[j], levels[j], vision_questions]
                     ])
-                file_path = f'generated/filtered_questions_{i}.csv'
+                file_path = f'generated/filtered_questions_{topic_name}.csv'
                 df = pd.DataFrame(questions_save, columns=['Questions','Level','VisionQuestions'])
                 if not os.path.exists(file_path):
                     df.to_csv(file_path, index=False, quoting=1)

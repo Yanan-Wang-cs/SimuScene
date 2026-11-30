@@ -4,30 +4,42 @@ import shutil
 from collections import Counter
 import glob
 import re
-def count_log(txt_file):
-    pattern = re.compile(r"video_(\d+)")  
+from code_utils import is_rendered, is_playable
 
-    video_id_num = set()
-    video_nums = set()
+def load_launched(txt_file):
+    """Return {(scenario_id, response_id): video_path} for every script that was launched, i.e. whose
+    Python code was extracted, parsed (sanitize_code) and executed by step2_execute_code.py.
+
+    Each line of the log is "python3 <script.py> <.../video_<id>/video_<id>_<k>.mp4>"; re-runs may
+    log the same response more than once, so entries are de-duplicated by (scenario_id, response_id).
+    """
+    pattern = re.compile(r"video_(\d+)_(\d+)\.mp4")
+    launched = {}
+    if not os.path.exists(txt_file):
+        return launched
     with open(txt_file, "r", encoding="utf-8") as f:
         for line in f:
-            match = pattern.search(line)
-            if match:
-                video_id = match.group(1)  
-                video_id_num.add(video_id)    
-            m = re.search(r'([^/\s]+\.mp4)', line)
+            line = line.strip()
+            m = pattern.search(line)
             if m:
-                video_name = m.group(1)  
-                video_nums.add(video_name)   
-    return len(video_nums), len(video_id_num)
+                launched[(int(m.group(1)), int(m.group(2)))] = line.split()[-1]
+    return launched
+
+# runs for which human labels exist (our DeepSeek-R1-0528 test responses); judge-vs-human agreement
+# is reported only for these, and only if result/humanlabel.txt is present
+HUMAN_LABEL_MODELS = {'DeepSeek-R1-0528', 'deepseek0528'}
 
 def test_filter(test_model):
-    human_label_arr = []
-    with open(f'result/humanlabel.txt', 'r', encoding='utf-8') as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                human_label_arr.append(line.split('/')[-1].replace('.mp4.mp4', '.mp4'))
+    # optional: result/humanlabel.txt lists the videos that human annotators judged correct
+    # (one video name per line); without it, only the judge-based metrics are reported
+    human_label_arr = set()
+    has_human_labels = os.path.exists('result/humanlabel.txt')
+    if has_human_labels:
+        with open('result/humanlabel.txt', 'r', encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    human_label_arr.add(line.split('/')[-1].replace('.mp4.mp4', '.mp4'))
     video_ids = set()
     video_playable = set()
     concept_video_counts = Counter()
@@ -56,25 +68,40 @@ def test_filter(test_model):
     subquestion_tf = 0
     subquestion_ft = 0
 
+    # nested funnel over the 334*8 responses: executed ⊇ rendered ⊇ playable ⊇ correct
+    # E.R.: code extracted, parsed and launched (the script may still fail or time out afterwards)
+    executed = load_launched(f'video/log/code_running_{test_model}.txt')
+    rendered = {key: path for key, path in executed.items() if is_rendered(path)}
+    playable = {key: path for key, path in rendered.items() if is_playable(path)}
+    missing_judgments = []
+
     for i in range(0, 25040):
         folder_id = 0
-        if not os.path.exists(f'{check_folder}/batch_{folder_id}/video_{i}'):
+        test_json = f'human_modify/val/video_{i}.json'
+        if not os.path.exists(test_json):
             continue
-        with open(f'human_modify/val/video_{i}.json', 'r', encoding='utf-8') as df:
+        with open(test_json, 'r', encoding='utf-8') as df:
             domain_json = json.load(df)
 
         concept = domain_json['type']
         diff_level = domain_json['Level']
         domain_big = domain_json['domain']
+        num_questions = len(domain_json['vlm_questions']['vlm_questions'])
 
+        # per-domain / per-level denominators cover every test scenario,
+        # including those for which no playable video was produced
         diff_level_val_question_counts[diff_level] += 1
         test_total_domain_counts[domain_big] += 1
 
         question_save = False
-        video_playable.add(i)
         for j in range(8):
-            json_path = f'{check_folder}/batch_0/video_{i}/video_{i}_{j}_0.json'
+            if (i, j) not in playable:
+                continue
+            video_playable.add(i)
+            json_path = f'{check_folder}/batch_{folder_id}/video_{i}/video_{i}_{j}_0.json'
             if not os.path.exists(json_path):
+                # playable but no VLM judgment (e.g. judge request failed): counted as not passing
+                missing_judgments.append(playable[(i, j)])
                 continue
             diff_level_val_video_counts[diff_level] += 1
             gt_video = False
@@ -92,14 +119,19 @@ def test_filter(test_model):
                 continue
 
             vlm_result = data['vlm_result']
+            if isinstance(vlm_result, dict):
+                vlm_result = [vlm_result]
             score = 0
+            # an empty or incomplete judgment (fewer answers than verification questions) is a failure
+            if len(vlm_result) < num_questions:
+                score += 1
             for k in range(len(vlm_result)):
-                if isinstance(vlm_result[k], str):
+                if not isinstance(vlm_result[k], dict):
                     file_error += 1
                     score += 1
                     continue
-                
-                if vlm_result[k]['result'] != 'true' and vlm_result[k]['result'] != 'True' :
+
+                if str(vlm_result[k].get('result', '')).strip().lower() != 'true':
                     score += 1
             if score <= threshold_pass:
                 concept_video_counts[concept] += 1
@@ -129,20 +161,8 @@ def test_filter(test_model):
             elif not judge_video and not gt_video:
                 subquestion_ff += 1
             elif judge_video and not gt_video:
-                if test_model == 'deepseek0528':
-                    os.makedirs(f'human_qwen2/{test_model}/true_false', exist_ok=True)
-                    try:
-                        shutil.copy(video_path, f'human_qwen2/{test_model}/true_false/{os.path.basename(video_path)}')
-                    except:
-                        pass
                 subquestion_tf += 1
             elif not judge_video and gt_video:
-                if test_model == 'deepseek0528':
-                    os.makedirs(f'human_qwen2/{test_model}/false_true', exist_ok=True)
-                    try:
-                        shutil.copy(video_path, f'human_qwen2/{test_model}/false_true/{os.path.basename(video_path)}')
-                    except: 
-                        pass
                 subquestion_ft += 1
             else:
                 raise Exception('?????')
@@ -154,11 +174,13 @@ def test_filter(test_model):
     output_file = f'result/output/{test_model}.txt'
 
     os.makedirs(os.path.dirname(output_file), exist_ok=True)
-    log_video, log_question = count_log(f'video/log/code_running_{test_model}.txt')
-    print(log_video, log_question)
-    with open(output_file, "w", encoding="utf-8") as f:  # 'a' 追加模式，'w' 覆盖模式
-        f.write(f"{test_model}: file_error: {file_error}, video_error: {video_error}\n\n\n")
-        if test_model == 'deepseek0528':
+    if missing_judgments:
+        print(f'WARNING {test_model}: {len(missing_judgments)} playable videos have no VLM judgment '
+              f'(counted as failures); rerun step3_vlmjudge.py for them, e.g. {missing_judgments[0]}')
+    with open(output_file, "w", encoding="utf-8") as f:
+        f.write(f"{test_model}: file_error: {file_error}, video_error: {video_error}, "
+                f"missing_judgments: {len(missing_judgments)}\n\n\n")
+        if has_human_labels and test_model in HUMAN_LABEL_MODELS:
             f.write('VLM & human eval:')
             f.write(f"{test_model}: subquestion_tt: {subquestion_tt}, subquestion_ff: {subquestion_ff}, subquestion_tf: {subquestion_tf}, subquestion_ft: {subquestion_ft}\n")
             f.write(f'Agreement: {(subquestion_tt+subquestion_ff)*100/(subquestion_true_num+subquestion_false_num)}')
@@ -169,16 +191,16 @@ def test_filter(test_model):
 # Avg@8
         f.write(f'''
 videos:
-Executable Rate (E.R.): {log_video*100/(334*8)},
-Render Rate (R.R.):{len(glob.glob(f'video/save_video/{test_model}/video_*/*.mp4'))*100/(334*8)}, 
-Playable Rate (P.R.):{(subquestion_true_num+subquestion_false_num)*100/(334*8)},
+Executable Rate (E.R.): {len(executed)*100/(334*8)},
+Render Rate (R.R.):{len(rendered)*100/(334*8)},
+Playable Rate (P.R.):{len(playable)*100/(334*8)},
 Acc:{subquestion_true_num*100/(334*8)}
 ''')
 # Pass@8
         f.write(f'''
 questions:
-Executable Rate (E.R.): {log_question*100/334},
-Render Rate (R.R.):{len(os.listdir(f'video/save_video/{test_model}'))*100/334}, 
+Executable Rate (E.R.): {len({i for i, _ in executed})*100/334},
+Render Rate (R.R.):{len({i for i, _ in rendered})*100/334},
 Playable Rate (P.R.): {len(video_playable)*100/334},
 Acc:{len(video_ids)*100/334}\n\n\n
 ''')
@@ -232,17 +254,11 @@ Acc:{len(video_ids)*100/334}\n\n\n
 
     
     
-# count_arr =  ['gemini-2.5-pro','claude-3.7-sonnet', 'o3', 'o4-mini', 'gpt-oss-20b', 'gpt-oss-120b', 'Qwen3-Coder-30B-A3B-Instruct', 'qwen32_baseline',  'Qwen3-235B-A22B', 'DeepSeek-R1-0528', 'DeepSeek-V3.1', '7b_baseline' ]
-# Qwen3-32B：简单prompt,带sys
-# Qwen3-32B_model: 复杂prompt，带sys
-count_arr = ['DeepSeek-R1-0528', 'DeepSeek-R1-Distill-Qwen-7B', 'DeepSeek-R1-Distill-Qwen-7B_nosys', 'DeepSeek-V3.1', 'Qwen3-235B-A22B', 'Qwen3-32B', 'Qwen3-32B_model', 'Qwen3-32B_nosys', 'deepseek-r1-distill-qwen-7b_sft-multiple', 'deepseek-r1-distill-qwen-7b_sft-multiple_nosys', 'deepseek-r1-distill-qwen-7b_sft-single', 'deepseek-r1-distill-qwen-7b_sft-single_nosys', 'gpt-oss-120b', 'gpt-oss-20b', 'qwen3-32b_sft-single', 'qwen3-32b_sft-single_nosys', 'qwen3-32b_sft1-multiple', 'qwen3-32b_sft1-multiple_nosys']
-count_arr = ['deepseek-r1-distill-qwen-7b_sft-multiple_openthought-10000_nosys', 'deepseek-r1-distill-qwen-7b_sft-single_openthought-10000_nosys', 'gemini-2.5-pro','gpt-5-medium']
-count_arr = ['deepseek-r1-distill-qwen-7b_sft-multiple-rl_ladder_20260117122955_global_step_100', 'deepseek-r1-distill-qwen-7b_sft-multiple-rl_ladder_20260117122955_global_step_80']
-count_arr = ['vlm_as_judge_reward_llm_base_7b_deepseek_sft_multiple_rl']
-
-count_arr = ['DeepSeek-R1-Distill-Qwen-7B_nosys', 'deepseek-r1-distill-qwen-7b_sft-multiple_nosys', 'deepseek-r1-distill-qwen-7b_sft-multiple-rl_ladder_20260117122955_global_step_100', 'Qwen3-32B_model', 'qwen3-32b_sft1-multiple_nosys', 'vlm_as_judge_reward_ladder_base_32b_qwen3_multiple_rl']
-#   o3
-#   o4-mini-high]
-
-for txt in count_arr:
-    test_filter(txt)
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description='Compute E.R. / R.R. / P.R. / Acc. (Avg@8 and Pass@8) for evaluated models.')
+    parser.add_argument('models', nargs='+',
+                        help='model names, as passed to step2_execute_code.py --process_batch')
+    for name in parser.parse_args().models:
+        test_filter(name)
+        print(open(f'result/output/{name}.txt', encoding='utf-8').read().split('Correct answers in each topic')[0])

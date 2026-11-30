@@ -4,7 +4,8 @@ import shutil
 import glob
 from tqdm import tqdm
 
-file_path = 'save_video'
+# rendered videos written by step2_execute_code.py
+file_path = 'video/save_video'
 
 def remove_empty_dirs(root: str, remove_root=False) -> list[str]:
     removed = []

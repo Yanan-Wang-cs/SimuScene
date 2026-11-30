@@ -5,7 +5,7 @@ import os, sys
 import tqdm
 # Initialize OpenAI client
 client = OpenAI(
-    api_key="xx"
+    api_key=os.environ.get("OPENAI_API_KEY")
 )
 os.makedirs("logs", exist_ok=True)
 
@@ -151,17 +151,18 @@ def main():
         total_questions.append(0)
         # get conditions
         if condition_exist:
-            conditions = pd.read_csv(f'generated/conditions/{topic[i].replace(" ", "_")}.csv')
+            conditions_file = pd.read_csv(f'generated/conditions/{topic[i].replace(" ", "_")}.csv')
+            conditions = conditions_file.iloc[:, 0].dropna().astype(str).tolist()
         else:
             conditions = get_conditions(topic[i])
+        conditions = [c.strip() for c in conditions if c.strip()]
         # get basic questions
         if question_exist:
             basicquestions_file = pd.read_csv(f'generated/basicquestions/{topic[i].replace(" ", "_")}.csv')
             basicquestions = basicquestions_file.iloc[:, 0].tolist()
         else:
             basicquestions = get_basicquestions(topic[i])
-        if not condition_exist or not question_exist:
-            continue
+        basicquestions = [q.strip() for q in basicquestions if isinstance(q, str) and q.strip()]
         questions_save = []
         # generate questions
         for model in models:
